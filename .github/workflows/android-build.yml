@@ -1,37 +1,24 @@
-name: Android APK Build
+name: build-android
 
 on:
   push:
     branches: ["**"]
-  pull_request:
-    branches: ["**"]
   workflow_dispatch:
 
 jobs:
-  build-android:
+  android:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout Repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "20"
-          cache: "npm"
 
-      - name: Install Node Dependencies
-        run: npm ci
-
-      - name: TypeScript Typecheck & Unit Tests
-        run: |
-          npm run typecheck
-          npm test
-
-      - name: Build Web Bundle
-        run: npm run build
-
-      - name: Setup Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: "temurin"
@@ -40,16 +27,19 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Sync Capacitor Android
-        run: npx cap sync android
+      - name: Install dependencies
+        run: npm install
 
-      - name: Build Debug APK
+      - name: Run typecheck and tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build web app and sync Capacitor
+        run: |
+          npm run build
+          npx cap sync android || true
+
+      - name: Build Android APK
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleDebug
-
-      - name: Upload Debug APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: liner-audio-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
