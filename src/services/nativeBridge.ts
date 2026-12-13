@@ -20,6 +20,13 @@ class NativeBridgeService implements NativeBridgePlugin {
     }
   }
 
+  async loadTrack(uri: string): Promise<void> {
+    if (!this.isAndroidNative()) {
+      return;
+    }
+    await RegisteredMusicBridge.loadTrack(uri);
+  }
+
   async play(): Promise<void> {
     if (!this.isAndroidNative()) {
       return;
