@@ -22,18 +22,90 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Ensure Android project exists
+      - name: Ensure Android Gradle app exists
         run: |
-          if [ ! -f "android/gradlew" ]; then
-            mkdir -p android
-            gradle init --type basic --dsl groovy --project-dir android --no-daemon || true
+          if [ ! -f "android/app/build.gradle" ]; then
+            mkdir -p android/app/src/main/java/com/lineraudio/app
+            cat <<'EOF' > android/settings.gradle
+rootProject.name = "LinerAudio"
+include ':app'
+EOF
+            cat <<'EOF' > android/build.gradle
+buildscript {
+  repositories {
+    google()
+    mavenCentral()
+  }
+  dependencies {
+    classpath 'com.android.tools.build:gradle:8.5.2'
+  }
+}
+allprojects {
+  repositories {
+    google()
+    mavenCentral()
+  }
+}
+EOF
+            cat <<'EOF' > android/app/build.gradle
+plugins {
+  id 'com.android.application'
+}
+
+android {
+  namespace 'com.lineraudio.app'
+  compileSdk 34
+
+  defaultConfig {
+    applicationId "com.lineraudio.app"
+    minSdk 24
+    targetSdk 34
+    versionCode 1
+    versionName "0.1.0"
+  }
+
+  buildTypes {
+    release {
+      minifyEnabled false
+    }
+  }
+}
+
+dependencies {
+  implementation 'androidx.appcompat:appcompat:1.7.0'
+}
+EOF
+            cat <<'EOF' > android/app/src/main/AndroidManifest.xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application android:label="Liner Audio">
+    <activity android:name=".MainActivity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>
+EOF
+            cat <<'EOF' > android/app/src/main/java/com/lineraudio/app/MainActivity.java
+package com.lineraudio.app;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.widget.TextView;
+
+public class MainActivity extends Activity {
+  @Override
+  protected void onCreate(Bundle savedInstanceState) {
+    super.onCreate(savedInstanceState);
+    TextView tv = new TextView(this);
+    tv.setText("Liner Audio");
+    setContentView(tv);
+  }
+}
+EOF
           fi
 
       - name: Build Android APK
         working-directory: android
-        run: |
-          if [ -f "gradlew" ]; then
-            chmod +x gradlew && ./gradlew assembleDebug
-          else
-            gradle assembleDebug
-          fi
+        run: gradle assembleDebug --no-daemon
