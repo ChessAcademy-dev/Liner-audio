@@ -163,4 +163,38 @@ jobs:
           </paths>
           """)
 
-              mipmap_dir = "android/app/src/main/res/mipmap-anydpi-v
+              mipmap_dir = "android/app/src/main/res/mipmap-anydpi-v26"
+              os.makedirs(mipmap_dir, exist_ok=True)
+              icon_xml = """<?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+            <background android:drawable="@android:color/black" />
+            <foreground android:drawable="@android:drawable/ic_media_play" />
+          </adaptive-icon>
+          """
+              for name in ("ic_launcher.xml", "ic_launcher_round.xml"):
+                  p = os.path.join(mipmap_dir, name)
+                  if not os.path.exists(p):
+                      with open(p, "w") as f:
+                          f.write(icon_xml)
+
+          if os.path.isdir("dist") and os.path.isdir("android/app/src/main"):
+              os.makedirs("android/app/src/main/assets", exist_ok=True)
+              target = "android/app/src/main/assets/public"
+              if os.path.exists(target):
+                  shutil.rmtree(target)
+              shutil.copytree("dist", target)
+          PY
+
+      - name: Accept Android SDK licenses
+        run: |
+          yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null 2>&1 || true
+
+      - name: Build Android APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon --console=plain
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: liner-audio-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
