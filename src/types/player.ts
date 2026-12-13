@@ -17,6 +17,31 @@ export type TransferFormat = "json" | "csv" | "m3u" | "m3u8" | "txt";
 
 export type VisualizerMode = "bars" | "wave" | "pulse" | "spectrum";
 
+export type ThemeModeId = "dark" | "amoled" | "light";
+
+export type AccentColorId =
+  | "pure-white"
+  | "cobalt"
+  | "emerald"
+  | "amber"
+  | "rose";
+
+export interface AppSettingsState {
+  themeMode: ThemeModeId;
+  accentColor: AccentColorId;
+  compactMode: boolean;
+  highContrast: boolean;
+  autoResumeOnBridge: boolean;
+  sleepFadeOutEnabled: boolean;
+}
+
+export interface SleepTimerState {
+  active: boolean;
+  remainingSec: number;
+  endOfTrackOnly: boolean;
+  fadeOutEnabled: boolean;
+}
+
 export interface LyricEntry {
   trackId: string;
   rawLyrics: string;
