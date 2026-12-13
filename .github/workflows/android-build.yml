@@ -16,6 +16,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
@@ -32,19 +38,31 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Create Android Gradle project
+      - name: Install dependencies and build web app
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Sync web dist into Android assets
         run: |
           python3 - << 'PY'
-          import os, glob
+          import os, shutil
 
-          base = "android/app/src/main/java/com/localaudio/linermusic"
-          os.makedirs(base, exist_ok=True)
+          os.makedirs("android/app/src/main/assets", exist_ok=True)
+          target = "android/app/src/main/assets/public"
+          if os.path.exists(target):
+              shutil.rmtree(target)
+          shutil.copytree("dist", target)
 
-          with open("android/local.properties", "w") as f:
-              f.write("sdk.dir=/usr/local/lib/android/sdk\n")
+          local_props = "android/local.properties"
+          if not os.path.exists(local_props):
+              with open(local_props, "w") as f:
+                  f.write("sdk.dir=/usr/local/lib/android/sdk\n")
 
-          with open("android/settings.gradle", "w") as f:
-              f.write("""pluginManagement {
+          settings_gradle = "android/settings.gradle"
+          if not os.path.exists(settings_gradle):
+              with open(settings_gradle, "w") as f:
+                  f.write("""pluginManagement {
             repositories {
               google()
               mavenCentral()
@@ -52,7 +70,7 @@ jobs:
             }
           }
           dependencyResolutionManagement {
-            repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+            repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)
             repositories {
               google()
               mavenCentral()
@@ -61,84 +79,6 @@ jobs:
           rootProject.name = "LinerAudio"
           include ':app'
           """)
-
-          with open("android/build.gradle", "w") as f:
-              f.write("""plugins {
-            id 'com.android.application' version '8.5.2' apply false
-          }
-          """)
-
-          with open("android/app/build.gradle", "w") as f:
-              f.write("""plugins {
-            id 'com.android.application'
-          }
-
-          android {
-            namespace 'com.localaudio.linermusic'
-            compileSdk 34
-
-            defaultConfig {
-              applicationId "com.localaudio.linermusic"
-              minSdk 24
-              targetSdk 34
-              versionCode 1
-              versionName "0.1.0"
-            }
-
-            buildTypes {
-              release {
-                minifyEnabled false
-              }
-            }
-
-            compileOptions {
-              sourceCompatibility JavaVersion.VERSION_17
-              targetCompatibility JavaVersion.VERSION_17
-            }
-          }
-          """)
-
-          with open("android/app/src/main/AndroidManifest.xml", "w") as f:
-              f.write("""<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-            <application
-              android:label="Liner Audio"
-              android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
-              <activity android:name=".MainActivity" android:exported="true">
-                <intent-filter>
-                  <action android:name="android.intent.action.MAIN" />
-                  <category android:name="android.intent.category.LAUNCHER" />
-                </intent-filter>
-              </activity>
-            </application>
-          </manifest>
-          """)
-
-          activity_code = """package %s;
-
-          import android.app.Activity;
-          import android.os.Bundle;
-          import android.widget.TextView;
-
-          public class MainActivity extends Activity {
-            @Override
-            protected void onCreate(Bundle savedInstanceState) {
-              super.onCreate(savedInstanceState);
-              TextView tv = new TextView(this);
-              tv.setText("Liner Audio");
-              setContentView(tv);
-            }
-          }
-          """
-
-          with open(f"{base}/MainActivity.java", "w") as f:
-              f.write(activity_code % "com.localaudio.linermusic")
-
-          for path in glob.glob("android/app/src/main/java/**/MainActivity.java", recursive=True):
-              pkg_dir = os.path.dirname(path)
-              rel = os.path.relpath(pkg_dir, "android/app/src/main/java")
-              pkg = rel.replace(os.sep, ".")
-              with open(path, "w") as f:
-                  f.write(activity_code % pkg)
           PY
 
       - name: Accept Android SDK licenses
