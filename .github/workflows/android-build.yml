@@ -90,15 +90,13 @@ jobs:
               targetCompatibility JavaVersion.VERSION_17
             }
           }
-
-          dependencies {
-            implementation 'androidx.appcompat:appcompat:1.7.0'
-          }
           EOF
 
           cat << 'EOF' > android/app/src/main/AndroidManifest.xml
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-            <application android:label="Liner Audio">
+            <application
+              android:label="Liner Audio"
+              android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
               <activity android:name=".MainActivity" android:exported="true">
                 <intent-filter>
                   <action android:name="android.intent.action.MAIN" />
