@@ -30,13 +30,20 @@
   border-radius: var(--radius-pill);
 }
 
-.sub-tabs {
+.sub-tabs,
+.audio-tabs {
   display: flex;
   gap: 6px;
   padding: 8px var(--space-md);
   overflow-x: auto;
   border-bottom: 1px solid var(--border-subtle);
   background-color: var(--bg-primary);
+}
+
+.audio-tabs {
+  padding-left: 0;
+  padding-right: 0;
+  margin-top: var(--space-xs);
 }
 
 .sub-tab-btn {
@@ -50,10 +57,11 @@
   cursor: pointer;
 }
 
-.sub-tab-btn.is-active {
+.sub-tab-btn.is-active,
+.mini-chip-btn.is-selected {
   color: var(--text-primary);
   background-color: var(--bg-elevated);
-  border-color: rgba(255, 255, 255, 0.25);
+  border-color: rgba(255, 255, 255, 0.28);
 }
 
 .app-main {
@@ -118,6 +126,56 @@
 .action-btn:active:not(:disabled),
 .mini-chip-btn:active {
   opacity: 0.8;
+}
+
+.audio-section {
+  margin-top: var(--space-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.eq-bands {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: var(--space-xs);
+}
+
+.eq-band-row {
+  display: grid;
+  grid-template-columns: 64px 1fr 68px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.eq-freq,
+.eq-val {
+  color: var(--text-secondary);
+}
+
+.slider-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.slider-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 
 .library-header {
