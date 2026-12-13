@@ -34,109 +34,112 @@ jobs:
 
       - name: Create Android Gradle project
         run: |
-          mkdir -p android/app/src/main/java/com/localaudio/linermusic
-          printf 'sdk.dir=/usr/local/lib/android/sdk\n' > android/local.properties
+          python3 - << 'PY'
+          import os, glob
 
-          cat << 'EOF' > android/settings.gradle
-pluginManagement {
-  repositories {
-    google()
-    mavenCentral()
-    gradlePluginPortal()
-  }
-}
-dependencyResolutionManagement {
-  repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-  repositories {
-    google()
-    mavenCentral()
-  }
-}
-rootProject.name = "LinerAudio"
-include ':app'
-EOF
+          base = "android/app/src/main/java/com/localaudio/linermusic"
+          os.makedirs(base, exist_ok=True)
 
-          cat << 'EOF' > android/build.gradle
-plugins {
-  id 'com.android.application' version '8.5.2' apply false
-}
-EOF
+          with open("android/local.properties", "w") as f:
+              f.write("sdk.dir=/usr/local/lib/android/sdk\n")
 
-          cat << 'EOF' > android/app/build.gradle
-plugins {
-  id 'com.android.application'
-}
+          with open("android/settings.gradle", "w") as f:
+              f.write("""pluginManagement {
+            repositories {
+              google()
+              mavenCentral()
+              gradlePluginPortal()
+            }
+          }
+          dependencyResolutionManagement {
+            repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+            repositories {
+              google()
+              mavenCentral()
+            }
+          }
+          rootProject.name = "LinerAudio"
+          include ':app'
+          """)
 
-android {
-  namespace 'com.localaudio.linermusic'
-  compileSdk 34
+          with open("android/build.gradle", "w") as f:
+              f.write("""plugins {
+            id 'com.android.application' version '8.5.2' apply false
+          }
+          """)
 
-  defaultConfig {
-    applicationId "com.localaudio.linermusic"
-    minSdk 24
-    targetSdk 34
-    versionCode 1
-    versionName "0.1.0"
-  }
+          with open("android/app/build.gradle", "w") as f:
+              f.write("""plugins {
+            id 'com.android.application'
+          }
 
-  buildTypes {
-    release {
-      minifyEnabled false
-    }
-  }
+          android {
+            namespace 'com.localaudio.linermusic'
+            compileSdk 34
 
-  compileOptions {
-    sourceCompatibility JavaVersion.VERSION_17
-    targetCompatibility JavaVersion.VERSION_17
-  }
-}
-EOF
+            defaultConfig {
+              applicationId "com.localaudio.linermusic"
+              minSdk 24
+              targetSdk 34
+              versionCode 1
+              versionName "0.1.0"
+            }
 
-          cat << 'EOF' > android/app/src/main/AndroidManifest.xml
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-  <application
-    android:label="Liner Audio"
-    android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
-    <activity android:name=".MainActivity" android:exported="true">
-      <intent-filter>
-        <action android:name="android.intent.action.MAIN" />
-        <category android:name="android.intent.category.LAUNCHER" />
-      </intent-filter>
-    </activity>
-  </application>
-</manifest>
-EOF
+            buildTypes {
+              release {
+                minifyEnabled false
+              }
+            }
 
-          cat << 'EOF' > android/app/src/main/java/com/localaudio/linermusic/MainActivity.java
-package com.localaudio.linermusic;
+            compileOptions {
+              sourceCompatibility JavaVersion.VERSION_17
+              targetCompatibility JavaVersion.VERSION_17
+            }
+          }
+          """)
 
-import android.app.Activity;
-import android.os.Bundle;
-import android.widget.TextView;
+          with open("android/app/src/main/AndroidManifest.xml", "w") as f:
+              f.write("""<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application
+              android:label="Liner Audio"
+              android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          """)
 
-public class MainActivity extends Activity {
-  @Override
-  protected void onCreate(Bundle savedInstanceState) {
-    super.onCreate(savedInstanceState);
-    TextView tv = new TextView(this);
-    tv.setText("Liner Audio");
-    setContentView(tv);
-  }
-}
-EOF
+          activity_code = """package %s;
 
-          while IFS= read -r -d '' file; do
-            pkg_dir=$(dirname "$file")
-            pkg_name=$(echo "${pkg_dir#android/app/src/main/java/}" | tr '/' '.')
-            {
-              printf 'package %s;\n\n' "$pkg_name"
-              printf 'import android.app.Activity;\nimport android.os.Bundle;\nimport android.widget.TextView;\n\n'
-              printf 'public class MainActivity extends Activity {\n'
-              printf '  @Override\n  protected void onCreate(Bundle savedInstanceState) {\n'
-              printf '    super.onCreate(savedInstanceState);\n'
-              printf '    TextView tv = new TextView(this);\n    tv.setText("Liner Audio");\n    setContentView(tv);\n  }\n}\n'
-            } > "$file"
-          done < <(find android/app/src/main/java -name "MainActivity.java" -print0)
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.widget.TextView;
+
+          public class MainActivity extends Activity {
+            @Override
+            protected void onCreate(Bundle savedInstanceState) {
+              super.onCreate(savedInstanceState);
+              TextView tv = new TextView(this);
+              tv.setText("Liner Audio");
+              setContentView(tv);
+            }
+          }
+          """
+
+          with open(f"{base}/MainActivity.java", "w") as f:
+              f.write(activity_code % "com.localaudio.linermusic")
+
+          for path in glob.glob("android/app/src/main/java/**/MainActivity.java", recursive=True):
+              pkg_dir = os.path.dirname(path)
+              rel = os.path.relpath(pkg_dir, "android/app/src/main/java")
+              pkg = rel.replace(os.sep, ".")
+              with open(path, "w") as f:
+                  f.write(activity_code % pkg)
+          PY
 
       - name: Accept Android SDK licenses
         run: |
