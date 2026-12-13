@@ -7,11 +7,92 @@ export type AppRoute =
   | "artists"
   | "albums"
   | "transfer"
+  | "audio"
   | "settings";
 
 export type SortKey = "title" | "artist" | "duration";
 
 export type TransferFormat = "json" | "csv" | "m3u" | "m3u8" | "txt";
+
+export type EqualizerPresetId =
+  | "hi-fi"
+  | "clarity"
+  | "warmth"
+  | "smooth"
+  | "night"
+  | "bass-boost"
+  | "custom";
+
+export interface EqualizerState {
+  enabled: boolean;
+  preset: EqualizerPresetId;
+  bandsDb: number[];
+}
+
+export type SlowedReverbPresetId =
+  | "light-slowed"
+  | "deep-slowed"
+  | "soft-reverb"
+  | "dreamy"
+  | "ambient"
+  | "custom";
+
+export interface SlowedReverbState {
+  enabled: boolean;
+  preset: SlowedReverbPresetId;
+  playbackRate: number;
+  pitchSemitones: number;
+  roomSize: number;
+  reverbStrength: number;
+  decaySec: number;
+  wetDryMix: number;
+  antiClipGain: number;
+}
+
+export type AudioLabPresetId =
+  | "balanced"
+  | "wide"
+  | "deep-bass"
+  | "soft"
+  | "night"
+  | "custom";
+
+export interface AudioLabState {
+  preset: AudioLabPresetId;
+  stereoWidthEnabled: boolean;
+  stereoWidth: number;
+  balanceEnabled: boolean;
+  balance: number;
+  bassEnhancementEnabled: boolean;
+  bassEnhancement: number;
+  compressionEnabled: boolean;
+  compressionThresholdDb: number;
+  compressionRatio: number;
+  limiterEnabled: boolean;
+  limiterCeilingDb: number;
+  loudnessNormEnabled: boolean;
+  targetLoudnessDb: number;
+}
+
+export interface PerTrackTuning {
+  trackId: string;
+  equalizer?: EqualizerState;
+  slowedReverb?: SlowedReverbState;
+  audioLab?: AudioLabState;
+  volumeTrimDb: number;
+  updatedAt: number;
+}
+
+export interface EffectiveAudioConfig {
+  trackId: string | null;
+  hasPerTrackOverride: boolean;
+  equalizer: EqualizerState;
+  slowedReverb: SlowedReverbState;
+  audioLab: AudioLabState;
+  volumeTrimDb: number;
+  effectivePlaybackRate: number;
+  effectiveGain: number;
+}
 
 export interface TrackItem {
   id: string;
