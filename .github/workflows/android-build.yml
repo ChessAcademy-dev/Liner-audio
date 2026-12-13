@@ -34,96 +34,109 @@ jobs:
 
       - name: Create Android Gradle project
         run: |
-          mkdir -p android/app/src/main/java/com/lineraudio/app
+          mkdir -p android/app/src/main/java/com/localaudio/linermusic
           printf 'sdk.dir=/usr/local/lib/android/sdk\n' > android/local.properties
 
           cat << 'EOF' > android/settings.gradle
-          pluginManagement {
-            repositories {
-              google()
-              mavenCentral()
-              gradlePluginPortal()
-            }
-          }
-          dependencyResolutionManagement {
-            repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-            repositories {
-              google()
-              mavenCentral()
-            }
-          }
-          rootProject.name = "LinerAudio"
-          include ':app'
-          EOF
+pluginManagement {
+  repositories {
+    google()
+    mavenCentral()
+    gradlePluginPortal()
+  }
+}
+dependencyResolutionManagement {
+  repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+  repositories {
+    google()
+    mavenCentral()
+  }
+}
+rootProject.name = "LinerAudio"
+include ':app'
+EOF
 
           cat << 'EOF' > android/build.gradle
-          plugins {
-            id 'com.android.application' version '8.5.2' apply false
-          }
-          EOF
+plugins {
+  id 'com.android.application' version '8.5.2' apply false
+}
+EOF
 
           cat << 'EOF' > android/app/build.gradle
-          plugins {
-            id 'com.android.application'
-          }
+plugins {
+  id 'com.android.application'
+}
 
-          android {
-            namespace 'com.lineraudio.app'
-            compileSdk 34
+android {
+  namespace 'com.localaudio.linermusic'
+  compileSdk 34
 
-            defaultConfig {
-              applicationId "com.lineraudio.app"
-              minSdk 24
-              targetSdk 34
-              versionCode 1
-              versionName "0.1.0"
-            }
+  defaultConfig {
+    applicationId "com.localaudio.linermusic"
+    minSdk 24
+    targetSdk 34
+    versionCode 1
+    versionName "0.1.0"
+  }
 
-            buildTypes {
-              release {
-                minifyEnabled false
-              }
-            }
+  buildTypes {
+    release {
+      minifyEnabled false
+    }
+  }
 
-            compileOptions {
-              sourceCompatibility JavaVersion.VERSION_17
-              targetCompatibility JavaVersion.VERSION_17
-            }
-          }
-          EOF
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+}
+EOF
 
           cat << 'EOF' > android/app/src/main/AndroidManifest.xml
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-            <application
-              android:label="Liner Audio"
-              android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
-              <activity android:name=".MainActivity" android:exported="true">
-                <intent-filter>
-                  <action android:name="android.intent.action.MAIN" />
-                  <category android:name="android.intent.category.LAUNCHER" />
-                </intent-filter>
-              </activity>
-            </application>
-          </manifest>
-          EOF
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application
+    android:label="Liner Audio"
+    android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+    <activity android:name=".MainActivity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>
+EOF
 
-          cat << 'EOF' > android/app/src/main/java/com/lineraudio/app/MainActivity.java
-          package com.lineraudio.app;
+          cat << 'EOF' > android/app/src/main/java/com/localaudio/linermusic/MainActivity.java
+package com.localaudio.linermusic;
 
-          import android.app.Activity;
-          import android.os.Bundle;
-          import android.widget.TextView;
+import android.app.Activity;
+import android.os.Bundle;
+import android.widget.TextView;
 
-          public class MainActivity extends Activity {
-            @Override
-            protected void onCreate(Bundle savedInstanceState) {
-              super.onCreate(savedInstanceState);
-              TextView tv = new TextView(this);
-              tv.setText("Liner Audio");
-              setContentView(tv);
-            }
-          }
-          EOF
+public class MainActivity extends Activity {
+  @Override
+  protected void onCreate(Bundle savedInstanceState) {
+    super.onCreate(savedInstanceState);
+    TextView tv = new TextView(this);
+    tv.setText("Liner Audio");
+    setContentView(tv);
+  }
+}
+EOF
+
+          while IFS= read -r -d '' file; do
+            pkg_dir=$(dirname "$file")
+            pkg_name=$(echo "${pkg_dir#android/app/src/main/java/}" | tr '/' '.')
+            {
+              printf 'package %s;\n\n' "$pkg_name"
+              printf 'import android.app.Activity;\nimport android.os.Bundle;\nimport android.widget.TextView;\n\n'
+              printf 'public class MainActivity extends Activity {\n'
+              printf '  @Override\n  protected void onCreate(Bundle savedInstanceState) {\n'
+              printf '    super.onCreate(savedInstanceState);\n'
+              printf '    TextView tv = new TextView(this);\n    tv.setText("Liner Audio");\n    setContentView(tv);\n  }\n}\n'
+            } > "$file"
+          done < <(find android/app/src/main/java -name "MainActivity.java" -print0)
 
       - name: Accept Android SDK licenses
         run: |
