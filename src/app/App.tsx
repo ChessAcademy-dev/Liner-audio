@@ -10,6 +10,7 @@ import {
   TransferView
 } from "../components/CollectionViews";
 import { AudioStudioView } from "../components/AudioStudioView";
+import { LyricsKaraokeView } from "../components/LyricsKaraokeView";
 import {
   loadTracksFromFileList,
   revokeTrackObjectUrls
@@ -50,16 +51,18 @@ import type {
   AudioLabState,
   EqualizerState,
   ImportReport,
+  LyricEntry,
   PlaybackState,
   PerTrackTuning,
   PlaylistItem,
   SlowedReverbState,
   SortKey,
   TrackItem,
-  TransferFormat
+  TransferFormat,
+  VisualizerMode
 } from "../types/player";
 
-const STORAGE_KEY = "liner_audio_phase5_state_v1";
+const STORAGE_KEY = "liner_audio_phase6_state_v1";
 
 interface PersistedAppState {
   favoriteIds: string[];
@@ -68,6 +71,8 @@ interface PersistedAppState {
   slowedReverb: SlowedReverbState;
   audioLab: AudioLabState;
   perTrackTunings: Record<string, PerTrackTuning>;
+  lyricsByTrackId: Record<string, LyricEntry>;
+  visualizerMode: VisualizerMode;
 }
 
 function loadPersistedState(): PersistedAppState {
@@ -77,7 +82,9 @@ function loadPersistedState(): PersistedAppState {
     equalizer: createDefaultEqualizerState(),
     slowedReverb: createDefaultSlowedReverbState(),
     audioLab: createDefaultAudioLabState(),
-    perTrackTunings: {}
+    perTrackTunings: {},
+    lyricsByTrackId: {},
+    visualizerMode: "bars"
   };
   if (typeof localStorage === "undefined") {
     return fallback;
@@ -95,7 +102,12 @@ function loadPersistedState(): PersistedAppState {
       perTrackTunings:
         parsed.perTrackTunings && typeof parsed.perTrackTunings === "object"
           ? parsed.perTrackTunings
-          : {}
+          : {},
+      lyricsByTrackId:
+        parsed.lyricsByTrackId && typeof parsed.lyricsByTrackId === "object"
+          ? parsed.lyricsByTrackId
+          : {},
+      visualizerMode: parsed.visualizerMode ?? fallback.visualizerMode
     };
   } catch {
     return fallback;
@@ -129,6 +141,12 @@ export function App() {
   const [perTrackTunings, setPerTrackTunings] = useState<
     Record<string, PerTrackTuning>
   >(initialPersisted.perTrackTunings);
+  const [lyricsByTrackId, setLyricsByTrackId] = useState<
+    Record<string, LyricEntry>
+  >(initialPersisted.lyricsByTrackId);
+  const [visualizerMode, setVisualizerMode] = useState<VisualizerMode>(
+    initialPersisted.visualizerMode
+  );
 
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [sortKey, setSortKey] = useState<SortKey>("title");
@@ -176,7 +194,9 @@ export function App() {
         equalizer,
         slowedReverb,
         audioLab,
-        perTrackTunings
+        perTrackTunings,
+        lyricsByTrackId,
+        visualizerMode
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
@@ -188,7 +208,9 @@ export function App() {
     equalizer,
     slowedReverb,
     audioLab,
-    perTrackTunings
+    perTrackTunings,
+    lyricsByTrackId,
+    visualizerMode
   ]);
 
   useEffect(() => {
@@ -464,6 +486,21 @@ export function App() {
     });
   };
 
+  const handleSaveLyrics = (trackId: string, entry: LyricEntry) => {
+    setLyricsByTrackId((prev) => ({
+      ...prev,
+      [trackId]: entry
+    }));
+  };
+
+  const handleClearLyrics = (trackId: string) => {
+    setLyricsByTrackId((prev) => {
+      const copy = { ...prev };
+      delete copy[trackId];
+      return copy;
+    });
+  };
+
   const searchedTracks = useMemo(
     () => filterTracksByQuery(tracks, searchQuery),
     [tracks, searchQuery]
@@ -478,7 +515,14 @@ export function App() {
         <span className="status-pill">{bridgeStatus}</span>
       </header>
 
-      <div className="sub-tabs" role="navigation" aria-label="Bibliotheks- und Audiobereiche">
+      <div className="sub-tabs" role="navigation" aria-label="Bereiche">
+        <button
+          type="button"
+          className={`sub-tab-btn ${route === "lyrics" ? "is-active" : ""}`}
+          onClick={() => setRoute("lyrics")}
+        >
+          Lyrics & Viz
+        </button>
         <button
           type="button"
           className={`sub-tab-btn ${route === "audio" ? "is-active" : ""}`}
@@ -526,18 +570,18 @@ export function App() {
       <main className="app-main">
         {route === "home" && (
           <section className="panel">
-            <h2>Phase 5 – Audio & Studio</h2>
+            <h2>Phase 6 – Lyrics, Karaoke & Visualizer</h2>
             <p className="muted">
-              Equalizer, Slowed + Reverb, Audio Lab und Per-Track Tuning sind
-              aktiv.
+              LRC-Synchronisation, Übersetzung, Karaoke-Fortschritt und
+              Visualizer-Modi sind integriert.
             </p>
             <div className="home-actions">
               <button
                 type="button"
                 className="action-btn"
-                onClick={() => setRoute("audio")}
+                onClick={() => setRoute("lyrics")}
               >
-                Audio Studio öffnen
+                Lyrics & Visualizer öffnen
               </button>
               <button
                 type="button"
@@ -548,6 +592,24 @@ export function App() {
               </button>
             </div>
           </section>
+        )}
+
+        {route === "lyrics" && (
+          <LyricsKaraokeView
+            currentTrack={playback.currentTrack}
+            positionSec={playback.positionSec}
+            durationSec={playback.durationSec}
+            isPlaying={playback.isPlaying}
+            savedEntry={
+              playback.currentTrack
+                ? lyricsByTrackId[playback.currentTrack.id]
+                : undefined
+            }
+            visualizerMode={visualizerMode}
+            onChangeVisualizerMode={setVisualizerMode}
+            onSaveLyrics={handleSaveLyrics}
+            onClearLyrics={handleClearLyrics}
+          />
         )}
 
         {route === "audio" && (
@@ -699,9 +761,9 @@ export function App() {
           <section className="panel">
             <h2>Einstellungen</h2>
             <p className="muted">
-              Offline-first, lokale Dateien ohne Cloud oder Tracking. Geladene
-              Titel: {tracks.length} · Per-Track Tunings:{" "}
-              {Object.keys(perTrackTunings).length}.
+              Offline-first, lokale Dateien ohne Cloud oder Tracking. Gespeicherte
+              Lyrics: {Object.keys(lyricsByTrackId).length} · Visualizer:{" "}
+              {visualizerMode}.
             </p>
           </section>
         )}
