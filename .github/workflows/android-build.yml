@@ -114,36 +114,41 @@ jobs:
               )
 
           main_dir = "android/app/src/main"
-          manifest_path = os.path.join(main_dir, "AndroidManifest.xml")
-          if not os.path.exists(manifest_path):
-              with open(manifest_path, "w") as f:
-                  f.write(
-                      "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
-                      "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n"
-                      "  <uses-permission android:name=\"android.permission.READ_MEDIA_AUDIO\" />\n"
-                      "  <uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\" />\n\n"
-                      "  <application\n"
-                      "    android:allowBackup=\"true\"\n"
-                      "    android:icon=\"@mipmap/ic_launcher\"\n"
-                      "    android:roundIcon=\"@mipmap/ic_launcher_round\"\n"
-                      "    android:label=\"@string/app_name\"\n"
-                      "    android:supportsRtl=\"true\"\n"
-                      "    android:theme=\"@style/AppTheme\">\n"
-                      "    <activity\n"
-                      "      android:name=\".MainActivity\"\n"
-                      "      android:exported=\"true\"\n"
-                      "      android:windowSoftInputMode=\"adjustResize\"\n"
-                      "      android:theme=\"@style/AppTheme.NoActionBarLaunch\">\n"
-                      "      <intent-filter>\n"
-                      "        <action android:name=\"android.intent.action.MAIN\" />\n"
-                      "        <category android:name=\"android.intent.category.LAUNCHER\" />\n"
-                      "      </intent-filter>\n"
-                      "    </activity>\n"
-                      "  </application>\n"
-                      "</manifest>\n"
-                  )
-
           java_dir = os.path.join(main_dir, "java/com/localaudio/linermusic")
+
+          for legacy in ("MusicBridgePlugin.kt", "PlaybackService.kt"):
+              legacy_path = os.path.join(java_dir, legacy)
+              if os.path.exists(legacy_path):
+                  os.remove(legacy_path)
+
+          manifest_path = os.path.join(main_dir, "AndroidManifest.xml")
+          with open(manifest_path, "w") as f:
+              f.write(
+                  "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+                  "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n"
+                  "  <uses-permission android:name=\"android.permission.READ_MEDIA_AUDIO\" />\n"
+                  "  <uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\" />\n\n"
+                  "  <application\n"
+                  "    android:allowBackup=\"true\"\n"
+                  "    android:icon=\"@mipmap/ic_launcher\"\n"
+                  "    android:roundIcon=\"@mipmap/ic_launcher_round\"\n"
+                  "    android:label=\"@string/app_name\"\n"
+                  "    android:supportsRtl=\"true\"\n"
+                  "    android:theme=\"@style/AppTheme\">\n"
+                  "    <activity\n"
+                  "      android:name=\".MainActivity\"\n"
+                  "      android:exported=\"true\"\n"
+                  "      android:windowSoftInputMode=\"adjustResize\"\n"
+                  "      android:theme=\"@style/AppTheme.NoActionBarLaunch\">\n"
+                  "      <intent-filter>\n"
+                  "        <action android:name=\"android.intent.action.MAIN\" />\n"
+                  "        <category android:name=\"android.intent.category.LAUNCHER\" />\n"
+                  "      </intent-filter>\n"
+                  "    </activity>\n"
+                  "  </application>\n"
+                  "</manifest>\n"
+              )
+
           java_code = r'''package com.localaudio.linermusic;
 
           import android.app.Activity;
