@@ -1,12 +1,35 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AppNavigator } from "../navigation/AppNavigator";
 import { MiniPlayer } from "../components/MiniPlayer";
 import { ExpandedPlayer } from "../components/ExpandedPlayer";
 import { LibraryView } from "../components/LibraryView";
 import {
+  ArtistsAlbumsView,
+  FavoritesView,
+  PlaylistsView,
+  TransferView
+} from "../components/CollectionViews";
+import {
   loadTracksFromFileList,
   revokeTrackObjectUrls
 } from "../library/localMusicLoader";
+import {
+  filterTracksByQuery,
+  groupTracksByAlbum,
+  groupTracksByArtist
+} from "../library/librarySelectors";
+import {
+  exportLibraryData,
+  importLibraryData
+} from "../library/libraryTransfer";
+import {
+  addTrackToPlaylist,
+  createPlaylist,
+  deletePlaylist,
+  removeTrackFromPlaylist,
+  renamePlaylist,
+  toggleFavoriteId
+} from "../playlists/playlistManager";
 import {
   appendToQueue,
   clearQueue,
@@ -17,19 +40,59 @@ import {
 import { nativeBridge } from "../services/nativeBridge";
 import type {
   AppRoute,
+  ImportReport,
   PlaybackState,
+  PlaylistItem,
   SortKey,
-  TrackItem
+  TrackItem,
+  TransferFormat
 } from "../types/player";
 
+const STORAGE_KEY = "liner_audio_phase4_state_v1";
+
+interface PersistedLibraryState {
+  favoriteIds: string[];
+  playlists: PlaylistItem[];
+}
+
+function loadPersistedState(): PersistedLibraryState {
+  if (typeof localStorage === "undefined") {
+    return { favoriteIds: [], playlists: [] };
+  }
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { favoriteIds: [], playlists: [] };
+    const parsed = JSON.parse(raw) as Partial<PersistedLibraryState>;
+    return {
+      favoriteIds: Array.isArray(parsed.favoriteIds) ? parsed.favoriteIds : [],
+      playlists: Array.isArray(parsed.playlists) ? parsed.playlists : []
+    };
+  } catch {
+    return { favoriteIds: [], playlists: [] };
+  }
+}
+
 export function App() {
+  const initialPersisted = useMemo(() => loadPersistedState(), []);
+
   const [route, setRoute] = useState<AppRoute>("home");
   const [bridgeStatus, setBridgeStatus] = useState<string>("Prüfe Bridge...");
   const [tracks, setTracks] = useState<TrackItem[]>([]);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(
+    initialPersisted.favoriteIds
+  );
+  const [playlists, setPlaylists] = useState<PlaylistItem[]>(
+    initialPersisted.playlists
+  );
+  const [activePlaylistTargetId, setActivePlaylistTargetId] = useState<string>(
+    initialPersisted.playlists[0]?.id ?? ""
+  );
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [sortKey, setSortKey] = useState<SortKey>("title");
   const [isLoadingLibrary, setIsLoadingLibrary] = useState<boolean>(false);
   const [isExpandedOpen, setIsExpandedOpen] = useState<boolean>(false);
+  const [lastExportText, setLastExportText] = useState<string>("");
+  const [lastReport, setLastReport] = useState<ImportReport | null>(null);
 
   const [playback, setPlayback] = useState<PlaybackState>({
     currentTrack: null,
@@ -42,6 +105,22 @@ export function App() {
   });
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    if (typeof localStorage === "undefined") return;
+    try {
+      const payload: PersistedLibraryState = { favoriteIds, playlists };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Speicherlimit ignorieren
+    }
+  }, [favoriteIds, playlists]);
+
+  useEffect(() => {
+    if (!activePlaylistTargetId && playlists.length > 0) {
+      setActivePlaylistTargetId(playlists[0].id);
+    }
+  }, [activePlaylistTargetId, playlists]);
 
   useEffect(() => {
     const audio = new Audio();
@@ -148,6 +227,11 @@ export function App() {
     await startTrackAtIndex(resolvedQueue, resolvedIndex);
   };
 
+  const handlePlayTrackList = async (list: TrackItem[]) => {
+    if (list.length === 0) return;
+    await startTrackAtIndex(list, 0);
+  };
+
   const handleFilesSelected = async (files: FileList) => {
     setIsLoadingLibrary(true);
     try {
@@ -251,6 +335,32 @@ export function App() {
     }));
   };
 
+  const handleExport = (format: TransferFormat) => {
+    const exported = exportLibraryData(format, tracks, playlists, favoriteIds);
+    setLastExportText(exported);
+  };
+
+  const handleImportContent = (format: TransferFormat, content: string) => {
+    const result = importLibraryData(
+      format,
+      content,
+      tracks,
+      playlists,
+      favoriteIds
+    );
+    setTracks(result.tracks);
+    setPlaylists(result.playlists);
+    setFavoriteIds(result.favoriteIds);
+    setLastReport(result.report);
+  };
+
+  const searchedTracks = useMemo(
+    () => filterTracksByQuery(tracks, searchQuery),
+    [tracks, searchQuery]
+  );
+  const artists = useMemo(() => groupTracksByArtist(tracks), [tracks]);
+  const albums = useMemo(() => groupTracksByAlbum(tracks), [tracks]);
+
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -258,13 +368,51 @@ export function App() {
         <span className="status-pill">{bridgeStatus}</span>
       </header>
 
+      <div className="sub-tabs" role="navigation" aria-label="Bibliotheksbereiche">
+        <button
+          type="button"
+          className={`sub-tab-btn ${route === "favorites" ? "is-active" : ""}`}
+          onClick={() => setRoute("favorites")}
+        >
+          Favoriten ({favoriteIds.length})
+        </button>
+        <button
+          type="button"
+          className={`sub-tab-btn ${route === "playlists" ? "is-active" : ""}`}
+          onClick={() => setRoute("playlists")}
+        >
+          Playlists ({playlists.length})
+        </button>
+        <button
+          type="button"
+          className={`sub-tab-btn ${route === "artists" ? "is-active" : ""}`}
+          onClick={() => setRoute("artists")}
+        >
+          Künstler ({artists.length})
+        </button>
+        <button
+          type="button"
+          className={`sub-tab-btn ${route === "albums" ? "is-active" : ""}`}
+          onClick={() => setRoute("albums")}
+        >
+          Alben ({albums.length})
+        </button>
+        <button
+          type="button"
+          className={`sub-tab-btn ${route === "transfer" ? "is-active" : ""}`}
+          onClick={() => setRoute("transfer")}
+        >
+          Import/Export
+        </button>
+      </div>
+
       <main className="app-main">
         {route === "home" && (
           <section className="panel">
-            <h2>Phase 2 – Musikplayer</h2>
+            <h2>Phase 4 – Bibliothek & Listen</h2>
             <p className="muted">
-              Lokale Musikbibliothek, erweiterter Player und Queue sind aktiv.
-              Wechsle in die Bibliothek, um lokale Songs oder Ordner zu laden.
+              Favoriten, Playlists, Künstler, Alben, Suche sowie Import und
+              Export (JSON, CSV, M3U, M3U8, TXT) sind integriert.
             </p>
             <div className="home-actions">
               <button
@@ -277,41 +425,148 @@ export function App() {
               <button
                 type="button"
                 className="action-btn"
-                onClick={() => setIsExpandedOpen(true)}
+                onClick={() => setRoute("playlists")}
               >
-                Player & Queue öffnen ({playback.queue.length})
+                Playlists ({playlists.length})
+              </button>
+              <button
+                type="button"
+                className="action-btn"
+                onClick={() => setRoute("transfer")}
+              >
+                Import / Export
               </button>
             </div>
           </section>
         )}
 
-        {route === "library" && (
-          <LibraryView
+        {(route === "library" || route === "search") && (
+          <>
+            {playlists.length > 0 && (
+              <div className="panel playlist-target-bar">
+                <span className="track-sub">Ziel-Playlist für „+ Playlist“:</span>
+                <select
+                  className="sort-select"
+                  value={activePlaylistTargetId}
+                  onChange={(e) => setActivePlaylistTargetId(e.target.value)}
+                >
+                  {playlists.map((pl) => (
+                    <option key={pl.id} value={pl.id}>
+                      {pl.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <LibraryView
+              tracks={searchedTracks}
+              searchQuery={searchQuery}
+              sortKey={sortKey}
+              isLoading={isLoadingLibrary}
+              onSearchChange={setSearchQuery}
+              onSortChange={setSortKey}
+              onFilesSelected={handleFilesSelected}
+              onPlayTrack={handlePlayTrack}
+              onAddToQueue={handleAddToQueue}
+              onPlayNext={handlePlayNext}
+            />
+
+            {tracks.length > 0 && (
+              <div className="panel quick-tags-panel">
+                <h3>Favoriten & Playlists</h3>
+                <ul className="track-list">
+                  {searchedTracks.map((t) => {
+                    const isFav = favoriteIds.includes(t.id);
+                    return (
+                      <li key={t.id} className="track-row">
+                        <div className="track-main">
+                          <span className="track-title">{t.title}</span>
+                          <span className="track-sub">{t.artist}</span>
+                        </div>
+                        <div className="track-controls">
+                          <button
+                            type="button"
+                            className="mini-chip-btn"
+                            onClick={() =>
+                              setFavoriteIds((prev) => toggleFavoriteId(prev, t.id))
+                            }
+                          >
+                            {isFav ? "♥ Fav" : "♡ Fav"}
+                          </button>
+                          {activePlaylistTargetId && (
+                            <button
+                              type="button"
+                              className="mini-chip-btn"
+                              onClick={() =>
+                                setPlaylists((prev) =>
+                                  addTrackToPlaylist(
+                                    prev,
+                                    activePlaylistTargetId,
+                                    t.id
+                                  )
+                                )
+                              }
+                            >
+                              + Playlist
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+          </>
+        )}
+
+        {route === "favorites" && (
+          <FavoritesView
             tracks={tracks}
-            searchQuery={searchQuery}
-            sortKey={sortKey}
-            isLoading={isLoadingLibrary}
-            onSearchChange={setSearchQuery}
-            onSortChange={setSortKey}
-            onFilesSelected={handleFilesSelected}
+            favoriteIds={favoriteIds}
             onPlayTrack={handlePlayTrack}
-            onAddToQueue={handleAddToQueue}
-            onPlayNext={handlePlayNext}
+            onToggleFavorite={(trackId) =>
+              setFavoriteIds((prev) => toggleFavoriteId(prev, trackId))
+            }
           />
         )}
 
-        {route === "search" && (
-          <LibraryView
+        {route === "playlists" && (
+          <PlaylistsView
             tracks={tracks}
-            searchQuery={searchQuery}
-            sortKey={sortKey}
-            isLoading={isLoadingLibrary}
-            onSearchChange={setSearchQuery}
-            onSortChange={setSortKey}
-            onFilesSelected={handleFilesSelected}
-            onPlayTrack={handlePlayTrack}
-            onAddToQueue={handleAddToQueue}
-            onPlayNext={handlePlayNext}
+            playlists={playlists}
+            onCreatePlaylist={(name) =>
+              setPlaylists((prev) => createPlaylist(prev, name))
+            }
+            onRenamePlaylist={(id, name) =>
+              setPlaylists((prev) => renamePlaylist(prev, id, name))
+            }
+            onDeletePlaylist={(id) =>
+              setPlaylists((prev) => deletePlaylist(prev, id))
+            }
+            onRemoveTrack={(plId, trackId) =>
+              setPlaylists((prev) => removeTrackFromPlaylist(prev, plId, trackId))
+            }
+            onPlayPlaylist={(list) => void handlePlayTrackList(list)}
+          />
+        )}
+
+        {(route === "artists" || route === "albums") && (
+          <ArtistsAlbumsView
+            mode={route}
+            artists={artists}
+            albums={albums}
+            onPlayTrackList={(list) => void handlePlayTrackList(list)}
+          />
+        )}
+
+        {route === "transfer" && (
+          <TransferView
+            lastExportText={lastExportText}
+            lastReport={lastReport}
+            onExport={handleExport}
+            onImportContent={handleImportContent}
           />
         )}
 
@@ -320,7 +575,8 @@ export function App() {
             <h2>Einstellungen</h2>
             <p className="muted">
               Offline-first, lokale Dateien ohne Cloud oder Tracking. Geladene
-              Titel aktuell: {tracks.length}.
+              Titel: {tracks.length} · Favoriten: {favoriteIds.length} ·
+              Playlists: {playlists.length}.
             </p>
           </section>
         )}
