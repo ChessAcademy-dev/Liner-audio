@@ -21,14 +21,6 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Cache npm packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('package.json') }}
-          restore-keys: |
-            npm-${{ runner.os }}-
-
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
@@ -45,29 +37,27 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Install dependencies and build web app
+      - name: Build web app if package.json exists
         run: |
-          npm install --no-audit --no-fund
-          npm run build
+          if [ -f package.json ]; then
+            npm install --no-audit --no-fund
+            npm run build
+          else
+            echo "Keine package.json im Root gefunden – ueberspringe npm-Build."
+          fi
 
-      - name: Sync web dist into Android assets
+      - name: Sync web dist into Android assets if present
         run: |
           python3 - << 'PY'
           import os, shutil
 
-          os.makedirs("android/app/src/main/assets", exist_ok=True)
-          target = "android/app/src/main/assets/public"
-          if os.path.exists(target):
-              shutil.rmtree(target)
-          shutil.copytree("dist", target)
-
           local_props = "android/local.properties"
-          if not os.path.exists(local_props):
+          if os.path.isdir("android") and not os.path.exists(local_props):
               with open(local_props, "w") as f:
                   f.write("sdk.dir=/usr/local/lib/android/sdk\n")
 
           settings_gradle = "android/settings.gradle"
-          if not os.path.exists(settings_gradle):
+          if os.path.isdir("android") and not os.path.exists(settings_gradle):
               with open(settings_gradle, "w") as f:
                   f.write("""pluginManagement {
             repositories {
@@ -86,6 +76,13 @@ jobs:
           rootProject.name = "LinerAudio"
           include ':app'
           """)
+
+          if os.path.isdir("dist") and os.path.isdir("android/app/src/main"):
+              os.makedirs("android/app/src/main/assets", exist_ok=True)
+              target = "android/app/src/main/assets/public"
+              if os.path.exists(target):
+                  shutil.rmtree(target)
+              shutil.copytree("dist", target)
           PY
 
       - name: Accept Android SDK licenses
