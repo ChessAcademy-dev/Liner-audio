@@ -53,6 +53,7 @@ import {
   startSleepTimerMinutes,
   tickSleepTimer
 } from "../timer/sleepTimerEngine";
+import { verifyAndSyncNativeBridge } from "../services/nativeAudioSync";
 import { nativeBridge } from "../services/nativeBridge";
 import type {
   AppRoute,
@@ -72,7 +73,7 @@ import type {
   VisualizerMode
 } from "../types/player";
 
-const STORAGE_KEY = "liner_audio_phase7_state_v1";
+const STORAGE_KEY = "liner_audio_phase8_state_v1";
 
 function createDefaultSettings(): AppSettingsState {
   return {
@@ -143,6 +144,7 @@ export function App() {
 
   const [route, setRoute] = useState<AppRoute>("home");
   const [bridgeStatus, setBridgeStatus] = useState<string>("Prüfe Bridge...");
+  const [bridgeNote, setBridgeNote] = useState<string>("");
   const [tracks, setTracks] = useState<TrackItem[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<string[]>(
     initialPersisted.favoriteIds
@@ -353,6 +355,10 @@ export function App() {
   ]);
 
   useEffect(() => {
+    if (!settings.autoResumeOnBridge) {
+      setBridgeStatus("Bridge-Check pausiert");
+      return;
+    }
     let active = true;
     nativeBridge.ping().then((res) => {
       if (!active) return;
@@ -362,13 +368,26 @@ export function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [settings.autoResumeOnBridge]);
 
   useEffect(() => {
     return () => {
       revokeTrackObjectUrls(tracks);
     };
   }, [tracks]);
+
+  const handleSyncBridge = async () => {
+    setBridgeStatus("Synchronisiere...");
+    const summary = await verifyAndSyncNativeBridge(playback, effectiveAudio);
+    setBridgeStatus(
+      summary.reachable ? `Bereit (${summary.platform})` : "Fallback aktiv"
+    );
+    setBridgeNote(
+      summary.lastError ??
+        `Rate ${summary.syncedPlaybackRate.toFixed(2)}x · Gain ${summary.syncedGain.toFixed(2)}x synchronisiert.`
+    );
+    setPlayback((prev) => ({ ...prev, isNativeConnected: summary.reachable }));
+  };
 
   const startTrackAtIndex = async (
     targetQueue: TrackItem[],
@@ -617,6 +636,7 @@ export function App() {
     setSettings(createDefaultSettings());
     setSleepTimer(createIdleSleepTimerState());
     setSleepFadeMultiplier(1);
+    setBridgeNote("");
   };
 
   const searchedTracks = useMemo(
@@ -694,18 +714,19 @@ export function App() {
       <main className="app-main">
         {route === "home" && (
           <section className="panel">
-            <h2>Phase 7 – Themes, Sleep-Timer & Settings</h2>
+            <h2>Liner Audio – Komplett & Einsatzbereit</h2>
             <p className="muted">
-              Theme-Modi, Akzentfarben, Design-Tokens, Sleep-Timer und
-              Einstellungen sind integriert.
+              Lokale Bibliothek, Queue, Playlists, Audio Studio, LRC/Karaoke,
+              Visualizer, Sleep-Timer, Themes & Bridge-Sync sind verbunden.
             </p>
+            {bridgeNote && <p className="muted">{bridgeNote}</p>}
             <div className="home-actions">
               <button
                 type="button"
                 className="action-btn"
-                onClick={() => setRoute("settings")}
+                onClick={() => void handleSyncBridge()}
               >
-                Einstellungen & Timer öffnen
+                Bridge & Audio Sync prüfen
               </button>
               <button
                 type="button"
@@ -713,6 +734,13 @@ export function App() {
                 onClick={() => setRoute("library")}
               >
                 Zur Bibliothek ({tracks.length})
+              </button>
+              <button
+                type="button"
+                className="action-btn"
+                onClick={() => setRoute("audio")}
+              >
+                Audio Studio
               </button>
             </div>
           </section>
