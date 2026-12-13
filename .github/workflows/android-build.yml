@@ -28,25 +28,27 @@ jobs:
           printf 'sdk.dir=/usr/local/lib/android/sdk\n' > android/local.properties
 
           cat << 'EOF' > android/settings.gradle
+          pluginManagement {
+            repositories {
+              google()
+              mavenCentral()
+              gradlePluginPortal()
+            }
+          }
+          dependencyResolutionManagement {
+            repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+            repositories {
+              google()
+              mavenCentral()
+            }
+          }
           rootProject.name = "LinerAudio"
           include ':app'
           EOF
 
           cat << 'EOF' > android/build.gradle
-          buildscript {
-            repositories {
-              google()
-              mavenCentral()
-            }
-            dependencies {
-              classpath 'com.android.tools.build:gradle:8.5.2'
-            }
-          }
-          allprojects {
-            repositories {
-              google()
-              mavenCentral()
-            }
+          plugins {
+            id 'com.android.application' version '8.7.3' apply false
           }
           EOF
 
@@ -71,6 +73,11 @@ jobs:
               release {
                 minifyEnabled false
               }
+            }
+
+            compileOptions {
+              sourceCompatibility JavaVersion.VERSION_17
+              targetCompatibility JavaVersion.VERSION_17
             }
           }
 
@@ -116,4 +123,4 @@ jobs:
 
       - name: Build Android APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleDebug --no-daemon --stacktrace
