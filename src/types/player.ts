@@ -8,11 +8,22 @@ export type AppRoute =
   | "albums"
   | "transfer"
   | "audio"
+  | "lyrics"
   | "settings";
 
 export type SortKey = "title" | "artist" | "duration";
 
 export type TransferFormat = "json" | "csv" | "m3u" | "m3u8" | "txt";
+
+export type VisualizerMode = "bars" | "wave" | "pulse" | "spectrum";
+
+export interface LyricEntry {
+  trackId: string;
+  rawLyrics: string;
+  translationText?: string;
+  offsetSec: number;
+  updatedAt: number;
+}
 
 export type EqualizerPresetId =
   | "hi-fi"
