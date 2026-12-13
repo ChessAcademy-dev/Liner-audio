@@ -58,7 +58,7 @@ jobs:
 
           cat << 'EOF' > android/build.gradle
           plugins {
-            id 'com.android.application' version '8.7.3' apply false
+            id 'com.android.application' version '8.5.2' apply false
           }
           EOF
 
@@ -69,12 +69,12 @@ jobs:
 
           android {
             namespace 'com.lineraudio.app'
-            compileSdk 35
+            compileSdk 34
 
             defaultConfig {
               applicationId "com.lineraudio.app"
               minSdk 24
-              targetSdk 35
+              targetSdk 34
               versionCode 1
               versionName "0.1.0"
             }
@@ -100,7 +100,7 @@ jobs:
               <activity android:name=".MainActivity" android:exported="true">
                 <intent-filter>
                   <action android:name="android.intent.action.MAIN" />
-                  <category android:name="android.intent.action.LAUNCHER" />
+                  <category android:name="android.intent.category.LAUNCHER" />
                 </intent-filter>
               </activity>
             </application>
@@ -131,4 +131,7 @@ jobs:
 
       - name: Build Android APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          gradle assembleDebug --no-daemon --console=plain | grep -E "FAILURE:|Caused by:|Execution failed|BUILD " || true
+          gradle assembleDebug --no-daemon --console=plain
