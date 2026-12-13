@@ -46,7 +46,7 @@ jobs:
             echo "Keine package.json im Root gefunden – ueberspringe npm-Build."
           fi
 
-      - name: Prepare Android Gradle configuration and sync assets
+      - name: Prepare Android Gradle configuration and missing resources
         run: |
           python3 - << 'PY'
           import os, shutil
@@ -126,6 +126,33 @@ jobs:
             implementation 'androidx.appcompat:appcompat:1.7.0'
           }
           """)
+
+              xml_dir = "android/app/src/main/res/xml"
+              os.makedirs(xml_dir, exist_ok=True)
+              file_paths = os.path.join(xml_dir, "file_paths.xml")
+              if not os.path.exists(file_paths):
+                  with open(file_paths, "w") as f:
+                      f.write("""<?xml version="1.0" encoding="utf-8"?>
+          <paths xmlns:android="http://schemas.android.com/apk/res/android">
+            <external-path name="external_files" path="." />
+            <cache-path name="cache" path="." />
+            <files-path name="files" path="." />
+          </paths>
+          """)
+
+              mipmap_dir = "android/app/src/main/res/mipmap-anydpi-v26"
+              os.makedirs(mipmap_dir, exist_ok=True)
+              icon_xml = """<?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+            <background android:drawable="@android:color/black" />
+            <foreground android:drawable="@android:drawable/ic_media_play" />
+          </adaptive-icon>
+          """
+              for name in ("ic_launcher.xml", "ic_launcher_round.xml"):
+                  p = os.path.join(mipmap_dir, name)
+                  if not os.path.exists(p):
+                      with open(p, "w") as f:
+                          f.write(icon_xml)
 
           if os.path.isdir("dist") and os.path.isdir("android/app/src/main"):
               os.makedirs("android/app/src/main/assets", exist_ok=True)
