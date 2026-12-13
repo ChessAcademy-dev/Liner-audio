@@ -46,19 +46,16 @@ jobs:
             echo "Keine package.json im Root gefunden – ueberspringe npm-Build."
           fi
 
-      - name: Sync web dist into Android assets if present
+      - name: Prepare Android Gradle configuration and sync assets
         run: |
           python3 - << 'PY'
           import os, shutil
 
-          local_props = "android/local.properties"
-          if os.path.isdir("android") and not os.path.exists(local_props):
-              with open(local_props, "w") as f:
+          if os.path.isdir("android"):
+              with open("android/local.properties", "w") as f:
                   f.write("sdk.dir=/usr/local/lib/android/sdk\n")
 
-          settings_gradle = "android/settings.gradle"
-          if os.path.isdir("android") and not os.path.exists(settings_gradle):
-              with open(settings_gradle, "w") as f:
+              with open("android/settings.gradle", "w") as f:
                   f.write("""pluginManagement {
             repositories {
               google()
@@ -75,6 +72,13 @@ jobs:
           }
           rootProject.name = "LinerAudio"
           include ':app'
+          """)
+
+              with open("android/build.gradle", "w") as f:
+                  f.write("""plugins {
+            id 'com.android.application' version '8.5.2' apply false
+            id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+          }
           """)
 
           if os.path.isdir("dist") and os.path.isdir("android/app/src/main"):
