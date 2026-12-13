@@ -11,6 +11,7 @@ import {
 } from "../components/CollectionViews";
 import { AudioStudioView } from "../components/AudioStudioView";
 import { LyricsKaraokeView } from "../components/LyricsKaraokeView";
+import { SettingsSleepTimerView } from "../components/SettingsSleepTimerView";
 import {
   loadTracksFromFileList,
   revokeTrackObjectUrls
@@ -45,9 +46,17 @@ import {
   createDefaultAudioLabState,
   resolveEffectiveAudioConfig
 } from "../audio/audioLabEngine";
+import { applyThemeToDocument } from "../theme/themeManager";
+import {
+  createIdleSleepTimerState,
+  startEndOfTrackSleepTimer,
+  startSleepTimerMinutes,
+  tickSleepTimer
+} from "../timer/sleepTimerEngine";
 import { nativeBridge } from "../services/nativeBridge";
 import type {
   AppRoute,
+  AppSettingsState,
   AudioLabState,
   EqualizerState,
   ImportReport,
@@ -55,6 +64,7 @@ import type {
   PlaybackState,
   PerTrackTuning,
   PlaylistItem,
+  SleepTimerState,
   SlowedReverbState,
   SortKey,
   TrackItem,
@@ -62,7 +72,18 @@ import type {
   VisualizerMode
 } from "../types/player";
 
-const STORAGE_KEY = "liner_audio_phase6_state_v1";
+const STORAGE_KEY = "liner_audio_phase7_state_v1";
+
+function createDefaultSettings(): AppSettingsState {
+  return {
+    themeMode: "dark",
+    accentColor: "pure-white",
+    compactMode: false,
+    highContrast: false,
+    autoResumeOnBridge: true,
+    sleepFadeOutEnabled: true
+  };
+}
 
 interface PersistedAppState {
   favoriteIds: string[];
@@ -73,6 +94,7 @@ interface PersistedAppState {
   perTrackTunings: Record<string, PerTrackTuning>;
   lyricsByTrackId: Record<string, LyricEntry>;
   visualizerMode: VisualizerMode;
+  settings: AppSettingsState;
 }
 
 function loadPersistedState(): PersistedAppState {
@@ -84,7 +106,8 @@ function loadPersistedState(): PersistedAppState {
     audioLab: createDefaultAudioLabState(),
     perTrackTunings: {},
     lyricsByTrackId: {},
-    visualizerMode: "bars"
+    visualizerMode: "bars",
+    settings: createDefaultSettings()
   };
   if (typeof localStorage === "undefined") {
     return fallback;
@@ -107,7 +130,8 @@ function loadPersistedState(): PersistedAppState {
         parsed.lyricsByTrackId && typeof parsed.lyricsByTrackId === "object"
           ? parsed.lyricsByTrackId
           : {},
-      visualizerMode: parsed.visualizerMode ?? fallback.visualizerMode
+      visualizerMode: parsed.visualizerMode ?? fallback.visualizerMode,
+      settings: { ...fallback.settings, ...(parsed.settings ?? {}) }
     };
   } catch {
     return fallback;
@@ -147,6 +171,13 @@ export function App() {
   const [visualizerMode, setVisualizerMode] = useState<VisualizerMode>(
     initialPersisted.visualizerMode
   );
+  const [settings, setSettings] = useState<AppSettingsState>(
+    initialPersisted.settings
+  );
+  const [sleepTimer, setSleepTimer] = useState<SleepTimerState>(
+    createIdleSleepTimerState()
+  );
+  const [sleepFadeMultiplier, setSleepFadeMultiplier] = useState<number>(1);
 
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [sortKey, setSortKey] = useState<SortKey>("title");
@@ -186,6 +217,20 @@ export function App() {
   );
 
   useEffect(() => {
+    applyThemeToDocument(
+      settings.themeMode,
+      settings.accentColor,
+      settings.compactMode,
+      settings.highContrast
+    );
+  }, [
+    settings.themeMode,
+    settings.accentColor,
+    settings.compactMode,
+    settings.highContrast
+  ]);
+
+  useEffect(() => {
     if (typeof localStorage === "undefined") return;
     try {
       const payload: PersistedAppState = {
@@ -196,7 +241,8 @@ export function App() {
         audioLab,
         perTrackTunings,
         lyricsByTrackId,
-        visualizerMode
+        visualizerMode,
+        settings
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
@@ -210,8 +256,33 @@ export function App() {
     audioLab,
     perTrackTunings,
     lyricsByTrackId,
-    visualizerMode
+    visualizerMode,
+    settings
   ]);
+
+  useEffect(() => {
+    if (!sleepTimer.active) {
+      setSleepFadeMultiplier(1);
+      return;
+    }
+
+    const intervalId = window.setInterval(() => {
+      setSleepTimer((prev) => {
+        if (!prev.active) return prev;
+        const step = tickSleepTimer(prev, 1);
+        setSleepFadeMultiplier(step.fadeMultiplier);
+        if (step.expired) {
+          audioRef.current?.pause();
+          void nativeBridge.pause();
+          setPlayback((p) => ({ ...p, isPlaying: false }));
+          setSleepFadeMultiplier(1);
+        }
+        return step.nextState;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(intervalId);
+  }, [sleepTimer.active]);
 
   useEffect(() => {
     if (!activePlaylistTargetId && playlists.length > 0) {
@@ -273,8 +344,13 @@ export function App() {
     const audio = audioRef.current;
     if (!audio) return;
     audio.playbackRate = effectiveAudio.effectivePlaybackRate;
-    audio.volume = Math.max(0, Math.min(1, effectiveAudio.effectiveGain));
-  }, [effectiveAudio.effectivePlaybackRate, effectiveAudio.effectiveGain]);
+    const finalGain = effectiveAudio.effectiveGain * sleepFadeMultiplier;
+    audio.volume = Math.max(0, Math.min(1, finalGain));
+  }, [
+    effectiveAudio.effectivePlaybackRate,
+    effectiveAudio.effectiveGain,
+    sleepFadeMultiplier
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -316,7 +392,7 @@ export function App() {
       audioRef.current.playbackRate = resolved.effectivePlaybackRate;
       audioRef.current.volume = Math.max(
         0,
-        Math.min(1, resolved.effectiveGain)
+        Math.min(1, resolved.effectiveGain * sleepFadeMultiplier)
       );
       try {
         await audioRef.current.play();
@@ -501,12 +577,60 @@ export function App() {
     });
   };
 
+  const handleStartTimerMinutes = (minutes: number) => {
+    setSleepTimer(
+      startSleepTimerMinutes(minutes, {
+        endOfTrackOnly: false,
+        fadeOutEnabled: settings.sleepFadeOutEnabled
+      })
+    );
+  };
+
+  const handleStartEndOfTrackTimer = () => {
+    const remaining = Math.max(
+      1,
+      (playback.durationSec || playback.currentTrack?.durationSec || 60) -
+        playback.positionSec
+    );
+    setSleepTimer(
+      startEndOfTrackSleepTimer(remaining, settings.sleepFadeOutEnabled)
+    );
+  };
+
+  const handleCancelTimer = () => {
+    setSleepTimer(createIdleSleepTimerState());
+    setSleepFadeMultiplier(1);
+  };
+
+  const handleResetAppData = () => {
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem(STORAGE_KEY);
+    }
+    setFavoriteIds([]);
+    setPlaylists([]);
+    setEqualizer(createDefaultEqualizerState());
+    setSlowedReverb(createDefaultSlowedReverbState());
+    setAudioLab(createDefaultAudioLabState());
+    setPerTrackTunings({});
+    setLyricsByTrackId({});
+    setVisualizerMode("bars");
+    setSettings(createDefaultSettings());
+    setSleepTimer(createIdleSleepTimerState());
+    setSleepFadeMultiplier(1);
+  };
+
   const searchedTracks = useMemo(
     () => filterTracksByQuery(tracks, searchQuery),
     [tracks, searchQuery]
   );
   const artists = useMemo(() => groupTracksByArtist(tracks), [tracks]);
   const albums = useMemo(() => groupTracksByAlbum(tracks), [tracks]);
+
+  const currentTrackRemainingSec = Math.max(
+    0,
+    (playback.durationSec || playback.currentTrack?.durationSec || 0) -
+      playback.positionSec
+  );
 
   return (
     <div className="app-shell">
@@ -570,18 +694,18 @@ export function App() {
       <main className="app-main">
         {route === "home" && (
           <section className="panel">
-            <h2>Phase 6 – Lyrics, Karaoke & Visualizer</h2>
+            <h2>Phase 7 – Themes, Sleep-Timer & Settings</h2>
             <p className="muted">
-              LRC-Synchronisation, Übersetzung, Karaoke-Fortschritt und
-              Visualizer-Modi sind integriert.
+              Theme-Modi, Akzentfarben, Design-Tokens, Sleep-Timer und
+              Einstellungen sind integriert.
             </p>
             <div className="home-actions">
               <button
                 type="button"
                 className="action-btn"
-                onClick={() => setRoute("lyrics")}
+                onClick={() => setRoute("settings")}
               >
-                Lyrics & Visualizer öffnen
+                Einstellungen & Timer öffnen
               </button>
               <button
                 type="button"
@@ -592,6 +716,21 @@ export function App() {
               </button>
             </div>
           </section>
+        )}
+
+        {route === "settings" && (
+          <SettingsSleepTimerView
+            settings={settings}
+            sleepTimer={sleepTimer}
+            currentTrackRemainingSec={currentTrackRemainingSec}
+            tracksCount={tracks.length}
+            playlistsCount={playlists.length}
+            onChangeSettings={setSettings}
+            onStartTimerMinutes={handleStartTimerMinutes}
+            onStartEndOfTrackTimer={handleStartEndOfTrackTimer}
+            onCancelTimer={handleCancelTimer}
+            onResetAppData={handleResetAppData}
+          />
         )}
 
         {route === "lyrics" && (
@@ -755,17 +894,6 @@ export function App() {
             onExport={handleExport}
             onImportContent={handleImportContent}
           />
-        )}
-
-        {route === "settings" && (
-          <section className="panel">
-            <h2>Einstellungen</h2>
-            <p className="muted">
-              Offline-first, lokale Dateien ohne Cloud oder Tracking. Gespeicherte
-              Lyrics: {Object.keys(lyricsByTrackId).length} · Visualizer:{" "}
-              {visualizerMode}.
-            </p>
-          </section>
         )}
       </main>
 
