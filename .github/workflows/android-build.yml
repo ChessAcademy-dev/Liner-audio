@@ -25,6 +25,7 @@ jobs:
       - name: Create Android Gradle project
         run: |
           mkdir -p android/app/src/main/java/com/lineraudio/app
+          printf 'sdk.dir=/usr/local/lib/android/sdk\n' > android/local.properties
 
           cat << 'EOF' > android/settings.gradle
           rootProject.name = "LinerAudio"
@@ -56,12 +57,12 @@ jobs:
 
           android {
             namespace 'com.lineraudio.app'
-            compileSdk 34
+            compileSdk 35
 
             defaultConfig {
               applicationId "com.lineraudio.app"
               minSdk 24
-              targetSdk 34
+              targetSdk 35
               versionCode 1
               versionName "0.1.0"
             }
@@ -108,6 +109,10 @@ jobs:
             }
           }
           EOF
+
+      - name: Accept Android SDK licenses
+        run: |
+          yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null 2>&1 || true
 
       - name: Build Android APK
         working-directory: android
