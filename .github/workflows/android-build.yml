@@ -33,7 +33,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle-wrapper.properties') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle-wrapper.properties', 'android/gradle.properties') }}
           restore-keys: |
             gradle-${{ runner.os }}-
 
@@ -54,6 +54,11 @@ jobs:
           if os.path.isdir("android"):
               with open("android/local.properties", "w") as f:
                   f.write("sdk.dir=/usr/local/lib/android/sdk\n")
+
+              with open("android/gradle.properties", "w") as f:
+                  f.write("""org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          """)
 
               with open("android/settings.gradle", "w") as f:
                   f.write("""pluginManagement {
