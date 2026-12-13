@@ -32,22 +32,24 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Prepare native Android project
+      - name: Build native Liner Audio UI and Gradle config
         run: |
           python3 - << 'PY'
           import os
 
-          if os.path.isdir("android"):
-              with open("android/local.properties", "w") as f:
-                  f.write("sdk.dir=/usr/local/lib/android/sdk\n")
+          if not os.path.isdir("android"):
+              os.makedirs("android", exist_ok=True)
 
-              with open("android/gradle.properties", "w") as f:
-                  f.write("""org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          with open("android/local.properties", "w") as f:
+              f.write("sdk.dir=/usr/local/lib/android/sdk\n")
+
+          with open("android/gradle.properties", "w") as f:
+              f.write("""org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
           android.useAndroidX=true
           """)
 
-              with open("android/settings.gradle", "w") as f:
-                  f.write("""pluginManagement {
+          with open("android/settings.gradle", "w") as f:
+              f.write("""pluginManagement {
             repositories {
               google()
               mavenCentral()
@@ -65,16 +67,16 @@ jobs:
           include ':app'
           """)
 
-              with open("android/build.gradle", "w") as f:
-                  f.write("""plugins {
+          with open("android/build.gradle", "w") as f:
+              f.write("""plugins {
             id 'com.android.application' version '8.5.2' apply false
             id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
           }
           """)
 
-              os.makedirs("android/app", exist_ok=True)
-              with open("android/app/build.gradle", "w") as f:
-                  f.write("""plugins {
+          os.makedirs("android/app", exist_ok=True)
+          with open("android/app/build.gradle", "w") as f:
+              f.write("""plugins {
             id 'com.android.application'
             id 'org.jetbrains.kotlin.android'
           }
@@ -112,237 +114,896 @@ jobs:
             implementation 'androidx.appcompat:appcompat:1.7.0'
             implementation 'androidx.media3:media3-exoplayer:1.4.1'
             implementation 'androidx.media3:media3-session:1.4.1'
-            implementation 'com.capacitorjs:core:6.0.0'
           }
           """)
 
-              java_dir = "android/app/src/main/java/com/localaudio/linermusic"
-              os.makedirs(java_dir, exist_ok=True)
-              with open(os.path.join(java_dir, "MainActivity.java"), "w") as f:
-                  f.write("""package com.localaudio.linermusic;
+          main_dir = "android/app/src/main"
+          java_dir = os.path.join(main_dir, "java/com/localaudio/linermusic")
+          os.makedirs(java_dir, exist_ok=True)
+
+          # Eigene Altlasten im Package entfernen, damit keine alten Fehler blockieren
+          for old_file in ("PlaybackService.kt", "MusicBridgePlugin.kt"):
+              old_path = os.path.join(java_dir, old_file)
+              if os.path.exists(old_path):
+                  os.remove(old_path)
+
+          with open(os.path.join(main_dir, "AndroidManifest.xml"), "w") as f:
+              f.write("""<?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+            <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+
+            <application
+              android:allowBackup="true"
+              android:icon="@mipmap/ic_launcher"
+              android:roundIcon="@mipmap/ic_launcher_round"
+              android:label="@string/app_name"
+              android:supportsRtl="true"
+              android:theme="@style/AppTheme">
+              <activity
+                android:name=".MainActivity"
+                android:exported="true"
+                android:theme="@style/AppTheme.NoActionBarLaunch">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          """)
+
+          with open(os.path.join(java_dir, "MainActivity.java"), "w") as f:
+              f.write("""package com.localaudio.linermusic;
 
           import android.app.Activity;
           import android.content.Intent;
+          import android.graphics.Bitmap;
+          import android.graphics.Canvas;
           import android.graphics.Color;
+          import android.graphics.Paint;
+          import android.graphics.Rect;
+          import android.graphics.drawable.BitmapDrawable;
+          import android.graphics.drawable.Drawable;
           import android.graphics.drawable.GradientDrawable;
+          import android.media.MediaMetadataRetriever;
           import android.media.MediaPlayer;
           import android.net.Uri;
           import android.os.Bundle;
           import android.os.Handler;
           import android.os.Looper;
+          import android.text.Editable;
+          import android.text.TextWatcher;
           import android.view.Gravity;
           import android.view.View;
-          import android.widget.ArrayAdapter;
+          import android.view.ViewGroup;
           import android.widget.Button;
+          import android.widget.EditText;
+          import android.widget.FrameLayout;
+          import android.widget.GridLayout;
+          import android.widget.HorizontalScrollView;
+          import android.widget.ImageView;
           import android.widget.LinearLayout;
-          import android.widget.ListView;
-          import android.widget.SeekBar;
+          import android.widget.ScrollView;
           import android.widget.TextView;
           import java.util.ArrayList;
+          import java.util.LinkedHashMap;
           import java.util.List;
+          import java.util.Locale;
+          import java.util.Map;
 
           public class MainActivity extends Activity {
-            private static final int PICK_AUDIO_FILES = 202;
+            private static final int PICK_AUDIO = 404;
+
+            private static class Track {
+              final Uri uri;
+              final String title;
+              final String artist;
+              final String album;
+              final int durationMs;
+              final Bitmap cover;
+
+              Track(Uri uri, String title, String artist, String album, int durationMs, Bitmap cover) {
+                this.uri = uri;
+                this.title = title;
+                this.artist = artist;
+                this.album = album;
+                this.durationMs = durationMs;
+                this.cover = cover;
+              }
+            }
+
+            private static class PlaylistItem {
+              final String name;
+              final String subtitle;
+              final List<Track> tracks;
+
+              PlaylistItem(String name, String subtitle, List<Track> tracks) {
+                this.name = name;
+                this.subtitle = subtitle;
+                this.tracks = tracks;
+              }
+            }
+
+            private final List<Track> allTracks = new ArrayList<>();
+            private final List<Track> likedTracks = new ArrayList<>();
+            private final List<Track> queueTracks = new ArrayList<>();
+            private final List<PlaylistItem> playlists = new ArrayList<>();
+            private int queueIndex = -1;
+
+            private String activeTab = "Playlists";
+            private String searchQuery = "";
+            private String screenMode = "library"; // library | playlist | artist | side
+            private String sideMode = "Queue"; // Queue | Lyrics
+            private PlaylistItem selectedPlaylist = null;
+            private String selectedArtist = null;
 
             private MediaPlayer mediaPlayer;
             private final Handler handler = new Handler(Looper.getMainLooper());
 
-            private final List<Uri> queueUris = new ArrayList<>();
-            private final List<String> queueTitles = new ArrayList<>();
-            private ArrayAdapter<String> queueAdapter;
-            private int currentIndex = -1;
-            private boolean isSeeking = false;
+            private FrameLayout contentHost;
+            private ImageView barCover;
+            private TextView barTitle;
+            private TextView barArtist;
+            private TextView barLike;
+            private TextView barPrev;
+            private TextView barPlay;
+            private TextView barNext;
+            private View progressFill;
+            private FrameLayout progressTrack;
 
-            private TextView nowPlayingTitle;
-            private TextView nowPlayingSub;
-            private SeekBar seekBar;
-            private TextView timeCurrent;
-            private TextView timeTotal;
-            private Button playPauseBtn;
-
-            private final Runnable ticker = new Runnable() {
+            private final Runnable progressLoop = new Runnable() {
               @Override
               public void run() {
-                if (mediaPlayer != null && !isSeeking) {
-                  try {
-                    int pos = mediaPlayer.getCurrentPosition();
-                    int dur = mediaPlayer.getDuration();
-                    if (dur > 0) {
-                      seekBar.setMax(dur);
-                      seekBar.setProgress(pos);
-                      timeCurrent.setText(formatMs(pos));
-                      timeTotal.setText(formatMs(dur));
-                    }
-                  } catch (IllegalStateException ignored) {
-                  }
-                }
-                handler.postDelayed(this, 400);
+                updateProgressBar();
+                handler.postDelayed(this, 350);
               }
             };
 
             @Override
             protected void onCreate(Bundle savedInstanceState) {
               super.onCreate(savedInstanceState);
+              seedDemoLibrary();
+              buildRootShell();
+              renderCurrentScreen();
+              syncBottomBar();
+              handler.post(progressLoop);
+            }
 
-              LinearLayout root = new LinearLayout(this);
-              root.setOrientation(LinearLayout.VERTICAL);
-              root.setBackgroundColor(Color.parseColor("#090B0F"));
-              root.setPadding(36, 48, 36, 36);
+            private void seedDemoLibrary() {
+              Bitmap c1 = makeCover(Color.parseColor("#2A161A"), Color.parseColor("#E5484D"), "01");
+              Bitmap c2 = makeCover(Color.parseColor("#18222F"), Color.parseColor("#4C9AFF"), "02");
+              Bitmap c3 = makeCover(Color.parseColor("#251D14"), Color.parseColor("#F59E0B"), "03");
+              Bitmap c4 = makeCover(Color.parseColor("#17261E"), Color.parseColor("#22C55E"), "04");
 
-              TextView header = new TextView(this);
-              header.setText("LINER // AUDIO");
-              header.setTextColor(Color.parseColor("#1DB954"));
-              header.setTextSize(13f);
-              header.setLetterSpacing(0.14f);
+              Track t1 = new Track(null, "Midnight Liner", "Liner Studio", "Night Session", 154000, c1);
+              Track t2 = new Track(null, "Late Walk", "Liner Studio", "Night Session", 128000, c2);
+              Track t3 = new Track(null, "Afterhours Echo", "Kuro", "Dark Grid", 192000, c3);
+              Track t4 = new Track(null, "Subway Static", "Kuro", "Dark Grid", 141000, c4);
 
-              TextView screenTitle = new TextView(this);
-              screenTitle.setText("Your Queue");
-              screenTitle.setTextColor(Color.parseColor("#F5F7FA"));
-              screenTitle.setTextSize(26f);
-              screenTitle.setPadding(0, 6, 0, 18);
+              allTracks.add(t1);
+              allTracks.add(t2);
+              allTracks.add(t3);
+              allTracks.add(t4);
+              likedTracks.add(t1);
+              likedTracks.add(t3);
 
-              Button addTracksBtn = new Button(this);
-              addTracksBtn.setText("+ Tracks hinzufuegen");
-              addTracksBtn.setTextColor(Color.parseColor("#090B0F"));
-              addTracksBtn.setBackgroundColor(Color.parseColor("#1DB954"));
-              addTracksBtn.setPadding(24, 24, 24, 24);
-              addTracksBtn.setOnClickListener(v -> openAudioPicker());
+              queueTracks.addAll(allTracks);
+              queueIndex = 0;
 
-              TextView queueLabel = new TextView(this);
-              queueLabel.setText("QUEUE");
-              queueLabel.setTextColor(Color.parseColor("#7E8798"));
-              queueLabel.setTextSize(12f);
-              queueLabel.setPadding(0, 28, 0, 10);
+              List<Track> p1Tracks = new ArrayList<>();
+              p1Tracks.add(t1);
+              p1Tracks.add(t2);
+              p1Tracks.add(t3);
+              playlists.add(new PlaylistItem("Late Night Vibe", "Playlist • Liner", p1Tracks));
 
-              queueAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, queueTitles) {
-                @Override
-                public View getView(int position, View convertView, android.view.ViewGroup parent) {
-                  View view = super.getView(position, convertView, parent);
-                  TextView tv = view.findViewById(android.R.id.text1);
-                  tv.setTextColor(position == currentIndex ? Color.parseColor("#1DB954") : Color.parseColor("#E6EAF2"));
-                  tv.setTextSize(14f);
-                  view.setBackgroundColor(position == currentIndex ? Color.parseColor("#141C18") : Color.parseColor("#0E1117"));
-                  return view;
+              List<Track> p2Tracks = new ArrayList<>();
+              p2Tracks.add(t3);
+              p2Tracks.add(t4);
+              playlists.add(new PlaylistItem("Dark Archive", "Playlist • Liner", p2Tracks));
+            }
+
+            private void buildRootShell() {
+              LinearLayout outer = new LinearLayout(this);
+              outer.setOrientation(LinearLayout.VERTICAL);
+              outer.setBackgroundColor(Color.parseColor("#0B0B0D"));
+
+              LinearLayout bodyRow = new LinearLayout(this);
+              bodyRow.setOrientation(LinearLayout.HORIZONTAL);
+              bodyRow.setLayoutParams(new LinearLayout.LayoutParams(
+                  ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+              // Linke Rail wie im Screenshot
+              LinearLayout rail = new LinearLayout(this);
+              rail.setOrientation(LinearLayout.VERTICAL);
+              rail.setGravity(Gravity.CENTER_HORIZONTAL);
+              rail.setBackgroundColor(Color.parseColor("#08080A"));
+              rail.setPadding(12, 24, 12, 16);
+              rail.setLayoutParams(new LinearLayout.LayoutParams(dp(56), ViewGroup.LayoutParams.MATCH_PARENT));
+
+              TextView brandMark = railIcon("✦", "#FFFFFF", 20f);
+              brandMark.setOnClickListener(v -> {
+                screenMode = "library";
+                renderCurrentScreen();
+              });
+
+              TextView homeIcon = railIcon("⌂", "#B3B3B3", 18f);
+              homeIcon.setOnClickListener(v -> {
+                screenMode = "library";
+                activeTab = "Playlists";
+                renderCurrentScreen();
+              });
+
+              TextView searchIcon = railIcon("⌕", "#B3B3B3", 18f);
+              searchIcon.setOnClickListener(v -> {
+                screenMode = "library";
+                renderCurrentScreen();
+              });
+
+              TextView sideToggleIcon = railIcon("▤", "#B3B3B3", 17f);
+              sideToggleIcon.setOnClickListener(v -> {
+                screenMode = "side".equals(screenMode) ? "library" : "side";
+                renderCurrentScreen();
+              });
+
+              View railSpacer = new View(this);
+              railSpacer.setLayoutParams(new LinearLayout.LayoutParams(1, 0, 1f));
+
+              TextView addIcon = railIcon("+", "#B3B3B3", 20f);
+              addIcon.setOnClickListener(v -> openAudioPicker());
+
+              rail.addView(brandMark);
+              rail.addView(homeIcon);
+              rail.addView(searchIcon);
+              rail.addView(sideToggleIcon);
+              rail.addView(railSpacer);
+              rail.addView(addIcon);
+
+              contentHost = new FrameLayout(this);
+              contentHost.setBackgroundColor(Color.parseColor("#0E0E11"));
+              contentHost.setLayoutParams(new LinearLayout.LayoutParams(
+                  0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+              bodyRow.addView(rail);
+              bodyRow.addView(contentHost);
+
+              // Bottom Player Bar mit Progress-Line oben drauf
+              LinearLayout bottomWrap = new LinearLayout(this);
+              bottomWrap.setOrientation(LinearLayout.VERTICAL);
+              bottomWrap.setBackgroundColor(Color.parseColor("#111114"));
+
+              progressTrack = new FrameLayout(this);
+              progressTrack.setBackgroundColor(Color.parseColor("#242429"));
+              progressTrack.setLayoutParams(new LinearLayout.LayoutParams(
+                  ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
+
+              progressFill = new View(this);
+              progressFill.setBackgroundColor(Color.parseColor("#FFFFFF"));
+              progressFill.setLayoutParams(new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+              progressTrack.addView(progressFill);
+
+              progressTrack.setOnTouchListener((v, ev) -> {
+                if (mediaPlayer != null && mediaPlayer.getDuration() > 0 && progressTrack.getWidth() > 0) {
+                  float ratio = Math.max(0f, Math.min(1f, ev.getX() / progressTrack.getWidth()));
+                  mediaPlayer.seekTo((int) (ratio * mediaPlayer.getDuration()));
+                  updateProgressBar();
                 }
-              };
+                return true;
+              });
 
-              ListView queueList = new ListView(this);
-              queueList.setAdapter(queueAdapter);
-              queueList.setDividerHeight(6);
-              queueList.setOnItemClickListener((parent, view, position, id) -> playTrackAt(position));
+              LinearLayout barRow = new LinearLayout(this);
+              barRow.setOrientation(LinearLayout.HORIZONTAL);
+              barRow.setGravity(Gravity.CENTER_VERTICAL);
+              barRow.setPadding(dp(12), dp(8), dp(12), dp(10));
 
-              LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(
-                  LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-              listParams.setMargins(0, 0, 0, 20);
-              queueList.setLayoutParams(listParams);
+              barCover = new ImageView(this);
+              barCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+              barCover.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
 
-              LinearLayout playerCard = new LinearLayout(this);
-              playerCard.setOrientation(LinearLayout.VERTICAL);
-              playerCard.setPadding(32, 28, 32, 28);
-              GradientDrawable cardBg = new GradientDrawable();
-              cardBg.setColor(Color.parseColor("#141821"));
-              cardBg.setCornerRadius(32f);
-              cardBg.setStroke(2, Color.parseColor("#232A38"));
-              playerCard.setBackground(cardBg);
+              LinearLayout metaCol = new LinearLayout(this);
+              metaCol.setOrientation(LinearLayout.VERTICAL);
+              LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(
+                  0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+              metaParams.setMargins(dp(10), 0, dp(8), 0);
+              metaCol.setLayoutParams(metaParams);
 
-              nowPlayingTitle = new TextView(this);
-              nowPlayingTitle.setText("Kein Track aktiv");
-              nowPlayingTitle.setTextColor(Color.parseColor("#FFFFFF"));
-              nowPlayingTitle.setTextSize(17f);
-              nowPlayingTitle.setSingleLine(true);
+              barTitle = new TextView(this);
+              barTitle.setTextColor(Color.WHITE);
+              barTitle.setTextSize(13f);
+              barTitle.setSingleLine(true);
 
-              nowPlayingSub = new TextView(this);
-              nowPlayingSub.setText("Waehle Audio-Dateien aus deinem Speicher");
-              nowPlayingSub.setTextColor(Color.parseColor("#8D96A8"));
-              nowPlayingSub.setTextSize(12f);
-              nowPlayingSub.setPadding(0, 4, 0, 18);
-
-              seekBar = new SeekBar(this);
-              seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                @Override
-                public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
-                  if (fromUser) {
-                    timeCurrent.setText(formatMs(progress));
-                  }
-                }
-                @Override
-                public void onStartTrackingTouch(SeekBar sb) {
-                  isSeeking = true;
-                }
-                @Override
-                public void onStopTrackingTouch(SeekBar sb) {
-                  isSeeking = false;
-                  if (mediaPlayer != null) {
-                    mediaPlayer.seekTo(sb.getProgress());
-                  }
+              barArtist = new TextView(this);
+              barArtist.setTextColor(Color.parseColor("#9A9AA3"));
+              barArtist.setTextSize(11f);
+              barArtist.setSingleLine(true);
+              barArtist.setOnClickListener(v -> {
+                Track t = currentTrack();
+                if (t != null) {
+                  selectedArtist = t.artist;
+                  screenMode = "artist";
+                  renderCurrentScreen();
                 }
               });
 
-              LinearLayout timeRow = new LinearLayout(this);
-              timeRow.setOrientation(LinearLayout.HORIZONTAL);
-              timeRow.setPadding(0, 6, 0, 18);
+              metaCol.addView(barTitle);
+              metaCol.addView(barArtist);
 
-              timeCurrent = new TextView(this);
-              timeCurrent.setText("0:00");
-              timeCurrent.setTextColor(Color.parseColor("#8D96A8"));
-              timeCurrent.setTextSize(11f);
+              barLike = new TextView(this);
+              barLike.setText("♡");
+              barLike.setTextColor(Color.parseColor("#B3B3B3"));
+              barLike.setTextSize(16f);
+              barLike.setPadding(dp(8), dp(4), dp(12), dp(4));
+              barLike.setOnClickListener(v -> toggleLikeCurrent());
 
-              View spacer = new View(this);
-              spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+              barPrev = new TextView(this);
+              barPrev.setText("⏮");
+              barPrev.setTextColor(Color.parseColor("#D4D4DC"));
+              barPrev.setTextSize(15f);
+              barPrev.setPadding(dp(8), dp(4), dp(8), dp(4));
+              barPrev.setOnClickListener(v -> prevTrack());
 
-              timeTotal = new TextView(this);
-              timeTotal.setText("0:00");
-              timeTotal.setTextColor(Color.parseColor("#8D96A8"));
-              timeTotal.setTextSize(11f);
+              barPlay = new TextView(this);
+              barPlay.setText("▶");
+              barPlay.setTextColor(Color.BLACK);
+              barPlay.setTextSize(13f);
+              barPlay.setGravity(Gravity.CENTER);
+              GradientDrawable playCircle = new GradientDrawable();
+              playCircle.setShape(GradientDrawable.OVAL);
+              playCircle.setColor(Color.WHITE);
+              barPlay.setBackground(playCircle);
+              barPlay.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
+              barPlay.setOnClickListener(v -> togglePlayPause());
 
-              timeRow.addView(timeCurrent);
-              timeRow.addView(spacer);
-              timeRow.addView(timeTotal);
+              barNext = new TextView(this);
+              barNext.setText("⏭");
+              barNext.setTextColor(Color.parseColor("#D4D4DC"));
+              barNext.setTextSize(15f);
+              barNext.setPadding(dp(8), dp(4), dp(8), dp(4));
+              barNext.setOnClickListener(v -> nextTrack());
 
-              LinearLayout controls = new LinearLayout(this);
-              controls.setOrientation(LinearLayout.HORIZONTAL);
-              controls.setGravity(Gravity.CENTER);
+              TextView lyricsBtn = new TextView(this);
+              lyricsBtn.setText("♪");
+              lyricsBtn.setTextColor(Color.parseColor("#B3B3B3"));
+              lyricsBtn.setTextSize(15f);
+              lyricsBtn.setPadding(dp(10), dp(4), dp(4), dp(4));
+              lyricsBtn.setOnClickListener(v -> {
+                sideMode = "Lyrics";
+                screenMode = "side".equals(screenMode) ? "library" : "side";
+                renderCurrentScreen();
+              });
 
-              Button prevBtn = createControlBtn("Prev", "#1E2533", "#FFFFFF");
-              prevBtn.setOnClickListener(v -> playPrevious());
+              barRow.addView(barCover);
+              barRow.addView(metaCol);
+              barRow.addView(barLike);
+              barRow.addView(barPrev);
+              barRow.addView(barPlay);
+              barRow.addView(barNext);
+              barRow.addView(lyricsBtn);
 
-              playPauseBtn = createControlBtn("Play", "#1DB954", "#090B0F");
-              LinearLayout.LayoutParams playParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.4f);
-              playParams.setMargins(16, 0, 16, 0);
-              playPauseBtn.setLayoutParams(playParams);
-              playPauseBtn.setOnClickListener(v -> togglePlayPause());
+              bottomWrap.addView(progressTrack);
+              bottomWrap.addView(barRow);
 
-              Button nextBtn = createControlBtn("Next", "#1E2533", "#FFFFFF");
-              nextBtn.setOnClickListener(v -> playNext());
-
-              controls.addView(prevBtn);
-              controls.addView(playPauseBtn);
-              controls.addView(nextBtn);
-
-              playerCard.addView(nowPlayingTitle);
-              playerCard.addView(nowPlayingSub);
-              playerCard.addView(seekBar);
-              playerCard.addView(timeRow);
-              playerCard.addView(controls);
-
-              root.addView(header);
-              root.addView(screenTitle);
-              root.addView(addTracksBtn);
-              root.addView(queueLabel);
-              root.addView(queueList);
-              root.addView(playerCard);
-
-              setContentView(root);
-              handler.post(ticker);
+              outer.addView(bodyRow);
+              outer.addView(bottomWrap);
+              setContentView(outer);
             }
 
-            private Button createControlBtn(String label, String bgHex, String textHex) {
-              Button b = new Button(this);
-              b.setText(label);
-              b.setTextColor(Color.parseColor(textHex));
-              b.setBackgroundColor(Color.parseColor(bgHex));
-              b.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-              return b;
+            private void renderCurrentScreen() {
+              contentHost.removeAllViews();
+              if ("playlist".equals(screenMode) && selectedPlaylist != null) {
+                contentHost.addView(buildPlaylistDetailView(selectedPlaylist));
+              } else if ("artist".equals(screenMode) && selectedArtist != null) {
+                contentHost.addView(buildArtistDetailView(selectedArtist));
+              } else if ("side".equals(screenMode)) {
+                contentHost.addView(buildQueueAndLyricsView());
+              } else {
+                contentHost.addView(buildLibraryView());
+              }
+            }
+
+            private View buildLibraryView() {
+              ScrollView sv = new ScrollView(this);
+              sv.setPadding(dp(18), dp(18), dp(18), dp(18));
+
+              LinearLayout col = new LinearLayout(this);
+              col.setOrientation(LinearLayout.VERTICAL);
+
+              TextView title = new TextView(this);
+              title.setText("Library");
+              title.setTextColor(Color.WHITE);
+              title.setTextSize(24f);
+              title.setPadding(0, 0, 0, dp(12));
+              col.addView(title);
+
+              LinearLayout filterRow = new LinearLayout(this);
+              filterRow.setOrientation(LinearLayout.HORIZONTAL);
+              filterRow.setGravity(Gravity.CENTER_VERTICAL);
+              filterRow.setPadding(0, 0, 0, dp(16));
+
+              String[] tabs = {"Playlists", "Albums", "Artists"};
+              for (String tab : tabs) {
+                Button b = new Button(this);
+                b.setText(tab);
+                b.setAllCaps(false);
+                b.setTextSize(12f);
+                boolean active = tab.equals(activeTab);
+                b.setTextColor(active ? Color.BLACK : Color.parseColor("#B0B0B8"));
+                b.setBackgroundColor(active ? Color.WHITE : Color.parseColor("#18181D"));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+                lp.setMargins(0, 0, dp(8), 0);
+                b.setLayoutParams(lp);
+                b.setOnClickListener(v -> {
+                  activeTab = tab;
+                  renderCurrentScreen();
+                });
+                filterRow.addView(b);
+              }
+
+              EditText searchBox = new EditText(this);
+              searchBox.setHint("Search");
+              searchBox.setHintTextColor(Color.parseColor("#787882"));
+              searchBox.setTextColor(Color.WHITE);
+              searchBox.setTextSize(12f);
+              searchBox.setSingleLine(true);
+              searchBox.setText(searchQuery);
+              searchBox.setBackgroundColor(Color.parseColor("#15151A"));
+              searchBox.setPadding(dp(10), dp(6), dp(10), dp(6));
+              searchBox.setLayoutParams(new LinearLayout.LayoutParams(0, dp(34), 1f));
+              searchBox.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                  searchQuery = s.toString().trim().toLowerCase(Locale.ROOT);
+                }
+                @Override public void afterTextChanged(Editable s) {}
+              });
+              filterRow.addView(searchBox);
+              col.addView(filterRow);
+
+              GridLayout grid = new GridLayout(this);
+              grid.setColumnCount(2);
+              grid.setLayoutParams(new LinearLayout.LayoutParams(
+                  ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+              if ("Playlists".equals(activeTab)) {
+                PlaylistItem likedCard = new PlaylistItem(
+                    "Liked Songs", likedTracks.size() + " songs", new ArrayList<>(likedTracks));
+                grid.addView(makeGridTile(likedCard.name, likedCard.subtitle, true, null,
+                    () -> {
+                      selectedPlaylist = likedCard;
+                      screenMode = "playlist";
+                      renderCurrentScreen();
+                    }));
+
+                for (PlaylistItem p : playlists) {
+                  if (!matchesSearch(p.name)) continue;
+                  Bitmap collage = makeCollage(p.tracks);
+                  grid.addView(makeGridTile(p.name, p.tracks.size() + " tracks", false, collage,
+                      () -> {
+                        selectedPlaylist = p;
+                        screenMode = "playlist";
+                        renderCurrentScreen();
+                      }));
+                }
+
+                grid.addView(makeAddTile(() -> openAudioPicker()));
+              } else if ("Albums".equals(activeTab)) {
+                Map<String, List<Track>> byAlbum = new LinkedHashMap<>();
+                for (Track t : allTracks) {
+                  if (!matchesSearch(t.album) && !matchesSearch(t.title)) continue;
+                  byAlbum.computeIfAbsent(t.album, k -> new ArrayList<>()).add(t);
+                }
+                for (Map.Entry<String, List<Track>> entry : byAlbum.entrySet()) {
+                  String alb = entry.getKey();
+                  List<Track> list = entry.getValue();
+                  PlaylistItem albItem = new PlaylistItem(alb, "Album • " + list.size() + " tracks", list);
+                  grid.addView(makeGridTile(alb, list.size() + " tracks", false, makeCollage(list),
+                      () -> {
+                        selectedPlaylist = albItem;
+                        screenMode = "playlist";
+                        renderCurrentScreen();
+                      }));
+                }
+              } else {
+                Map<String, List<Track>> byArtist = new LinkedHashMap<>();
+                for (Track t : allTracks) {
+                  if (!matchesSearch(t.artist)) continue;
+                  byArtist.computeIfAbsent(t.artist, k -> new ArrayList<>()).add(t);
+                }
+                for (Map.Entry<String, List<Track>> entry : byArtist.entrySet()) {
+                  String art = entry.getKey();
+                  List<Track> list = entry.getValue();
+                  grid.addView(makeGridTile(art, list.size() + " tracks", false, makeCollage(list),
+                      () -> {
+                        selectedArtist = art;
+                        screenMode = "artist";
+                        renderCurrentScreen();
+                      }));
+                }
+              }
+
+              col.addView(grid);
+              sv.addView(col);
+              return sv;
+            }
+
+            private View makeGridTile(String title, String sub, boolean isHeart, Bitmap art, Runnable onClick) {
+              LinearLayout card = new LinearLayout(this);
+              card.setOrientation(LinearLayout.VERTICAL);
+              GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
+              lp.width = 0;
+              lp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
+              lp.setMargins(dp(6), dp(6), dp(6), dp(14));
+              card.setLayoutParams(lp);
+              card.setOnClickListener(v -> onClick.run());
+
+              FrameLayout box = new FrameLayout(this);
+              box.setBackgroundColor(Color.parseColor("#16161B"));
+              box.setLayoutParams(new LinearLayout.LayoutParams(
+                  ViewGroup.LayoutParams.MATCH_PARENT, dp(136)));
+
+              if (isHeart) {
+                TextView heart = new TextView(this);
+                heart.setText("♥");
+                heart.setTextColor(Color.WHITE);
+                heart.setTextSize(34f);
+                heart.setGravity(Gravity.CENTER);
+                box.addView(heart, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+              } else if (art != null) {
+                ImageView iv = new ImageView(this);
+                iv.setImageBitmap(art);
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                box.addView(iv, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+              }
+
+              TextView tvTitle = new TextView(this);
+              tvTitle.setText(title);
+              tvTitle.setTextColor(Color.WHITE);
+              tvTitle.setTextSize(13f);
+              tvTitle.setSingleLine(true);
+              tvTitle.setPadding(0, dp(8), 0, 0);
+
+              TextView tvSub = new TextView(this);
+              tvSub.setText(sub);
+              tvSub.setTextColor(Color.parseColor("#8D8D96"));
+              tvSub.setTextSize(11f);
+              tvSub.setSingleLine(true);
+
+              card.addView(box);
+              card.addView(tvTitle);
+              card.addView(tvSub);
+              return card;
+            }
+
+            private View makeAddTile(Runnable onClick) {
+              LinearLayout card = new LinearLayout(this);
+              card.setOrientation(LinearLayout.VERTICAL);
+              GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
+              lp.width = 0;
+              lp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
+              lp.setMargins(dp(6), dp(6), dp(6), dp(14));
+              card.setLayoutParams(lp);
+              card.setOnClickListener(v -> onClick.run());
+
+              TextView box = new TextView(this);
+              box.setText("+");
+              box.setTextColor(Color.parseColor("#A0A0AA"));
+              box.setTextSize(28f);
+              box.setGravity(Gravity.CENTER);
+              box.setBackgroundColor(Color.parseColor("#16161B"));
+              box.setLayoutParams(new LinearLayout.LayoutParams(
+                  ViewGroup.LayoutParams.MATCH_PARENT, dp(136)));
+
+              TextView tvTitle = new TextView(this);
+              tvTitle.setText("Add Audio");
+              tvTitle.setTextColor(Color.parseColor("#B0B0B8"));
+              tvTitle.setTextSize(12f);
+              tvTitle.setPadding(0, dp(8), 0, 0);
+
+              card.addView(box);
+              card.addView(tvTitle);
+              return card;
+            }
+
+            private View buildPlaylistDetailView(PlaylistItem item) {
+              ScrollView sv = new ScrollView(this);
+              sv.setPadding(dp(18), dp(16), dp(18), dp(18));
+
+              LinearLayout root = new LinearLayout(this);
+              root.setOrientation(LinearLayout.VERTICAL);
+
+              Button backBtn = new Button(this);
+              backBtn.setText("← Back");
+              backBtn.setAllCaps(false);
+              backBtn.setTextColor(Color.WHITE);
+              backBtn.setBackgroundColor(Color.parseColor("#18181E"));
+              backBtn.setOnClickListener(v -> {
+                screenMode = "library";
+                renderCurrentScreen();
+              });
+              root.addView(backBtn, new LinearLayout.LayoutParams(
+                  ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+
+              LinearLayout hero = new LinearLayout(this);
+              hero.setOrientation(LinearLayout.HORIZONTAL);
+              hero.setPadding(0, dp(14), 0, dp(16));
+
+              ImageView cover = new ImageView(this);
+              cover.setImageBitmap(makeCollage(item.tracks));
+              cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+              cover.setLayoutParams(new LinearLayout.LayoutParams(dp(120), dp(120)));
+
+              LinearLayout infoCol = new LinearLayout(this);
+              infoCol.setOrientation(LinearLayout.VERTICAL);
+              infoCol.setPadding(dp(14), 0, 0, 0);
+              infoCol.setLayoutParams(new LinearLayout.LayoutParams(
+                  0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+              TextView pTitle = new TextView(this);
+              pTitle.setText(item.name);
+              pTitle.setTextColor(Color.WHITE);
+              pTitle.setTextSize(20f);
+
+              TextView pMeta = new TextView(this);
+              pMeta.setText(item.subtitle + " • " + item.tracks.size() + " tracks");
+              pMeta.setTextColor(Color.parseColor("#9A9AA4"));
+              pMeta.setTextSize(12f);
+              pMeta.setPadding(0, dp(4), 0, dp(12));
+
+              LinearLayout actionRow = new LinearLayout(this);
+              actionRow.setOrientation(LinearLayout.HORIZONTAL);
+
+              Button playAll = new Button(this);
+              playAll.setText("▶ Play all");
+              playAll.setAllCaps(false);
+              playAll.setTextColor(Color.BLACK);
+              playAll.setBackgroundColor(Color.WHITE);
+              playAll.setOnClickListener(v -> {
+                if (!item.tracks.isEmpty()) {
+                  queueTracks.clear();
+                  queueTracks.addAll(item.tracks);
+                  playQueueIndex(0);
+                }
+              });
+
+              Button addQueue = new Button(this);
+              addQueue.setText("+ Add to queue");
+              addQueue.setAllCaps(false);
+              addQueue.setTextColor(Color.WHITE);
+              addQueue.setBackgroundColor(Color.parseColor("#1B1B22"));
+              LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(
+                  ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
+              addLp.setMargins(dp(8), 0, 0, 0);
+              addQueue.setLayoutParams(addLp);
+              addQueue.setOnClickListener(v -> {
+                queueTracks.addAll(item.tracks);
+                if (queueIndex < 0 && !queueTracks.isEmpty()) {
+                  queueIndex = 0;
+                }
+                syncBottomBar();
+              });
+
+              actionRow.addView(playAll, new LinearLayout.LayoutParams(
+                  ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+              actionRow.addView(addQueue);
+
+              infoCol.addView(pTitle);
+              infoCol.addView(pMeta);
+              infoCol.addView(actionRow);
+
+              hero.addView(cover);
+              hero.addView(infoCol);
+              root.addView(hero);
+
+              for (int i = 0; i < item.tracks.size(); i++) {
+                Track t = item.tracks.get(i);
+                root.addView(makeTrackRow(t, () -> {
+                  int idx = queueTracks.indexOf(t);
+                  if (idx < 0) {
+                    queueTracks.add(t);
+                    idx = queueTracks.size() - 1;
+                  }
+                  playQueueIndex(idx);
+                }));
+              }
+
+              sv.addView(root);
+              return sv;
+            }
+
+            private View buildArtistDetailView(String artistName) {
+              ScrollView sv = new ScrollView(this);
+              LinearLayout root = new LinearLayout(this);
+              root.setOrientation(LinearLayout.VERTICAL);
+              root.setPadding(dp(16), dp(14), dp(16), dp(18));
+
+              Button backBtn = new Button(this);
+              backBtn.setText("← Back");
+              backBtn.setAllCaps(false);
+              backBtn.setTextColor(Color.WHITE);
+              backBtn.setBackgroundColor(Color.parseColor("#18181E"));
+              backBtn.setOnClickListener(v -> {
+                screenMode = "library";
+                renderCurrentScreen();
+              });
+              root.addView(backBtn, new LinearLayout.LayoutParams(
+                  ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+
+              TextView aName = new TextView(this);
+              aName.setText(artistName);
+              aName.setTextColor(Color.WHITE);
+              aName.setTextSize(26f);
+              aName.setPadding(0, dp(12), 0, dp(4));
+
+              TextView aSub = new TextView(this);
+              aSub.setText("Local Artist • Liner Audio");
+              aSub.setTextColor(Color.parseColor("#9A9AA4"));
+              aSub.setTextSize(12f);
+              aSub.setPadding(0, 0, 0, dp(12));
+
+              TextView about = new TextView(this);
+              about.setText("About — Tracks in deiner lokalen Library von " + artistName + ".");
+              about.setTextColor(Color.parseColor("#C5C5CE"));
+              about.setTextSize(12f);
+              about.setBackgroundColor(Color.parseColor("#15151B"));
+              about.setPadding(dp(12), dp(10), dp(12), dp(10));
+
+              TextView popTitle = new TextView(this);
+              popTitle.setText("Popular Songs");
+              popTitle.setTextColor(Color.WHITE);
+              popTitle.setTextSize(16f);
+              popTitle.setPadding(0, dp(16), 0, dp(8));
+
+              root.addView(aName);
+              root.addView(aSub);
+              root.addView(about);
+              root.addView(popTitle);
+
+              for (Track t : allTracks) {
+                if (artistName.equals(t.artist)) {
+                  root.addView(makeTrackRow(t, () -> {
+                    int idx = queueTracks.indexOf(t);
+                    if (idx < 0) {
+                      queueTracks.add(t);
+                      idx = queueTracks.size() - 1;
+                    }
+                    playQueueIndex(idx);
+                  }));
+                }
+              }
+
+              sv.addView(root);
+              return sv;
+            }
+
+            private View buildQueueAndLyricsView() {
+              ScrollView sv = new ScrollView(this);
+              LinearLayout root = new LinearLayout(this);
+              root.setOrientation(LinearLayout.VERTICAL);
+              root.setPadding(dp(18), dp(16), dp(18), dp(18));
+
+              LinearLayout topBar = new LinearLayout(this);
+              topBar.setOrientation(LinearLayout.HORIZONTAL);
+              topBar.setGravity(Gravity.CENTER_VERTICAL);
+              topBar.setPadding(0, 0, 0, dp(14));
+
+              Button backBtn = new Button(this);
+              backBtn.setText("← Back");
+              backBtn.setAllCaps(false);
+              backBtn.setTextColor(Color.WHITE);
+              backBtn.setBackgroundColor(Color.parseColor("#18181E"));
+              backBtn.setOnClickListener(v -> {
+                screenMode = "library";
+                renderCurrentScreen();
+              });
+              topBar.addView(backBtn, new LinearLayout.LayoutParams(
+                  ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+
+              Button qTab = new Button(this);
+              qTab.setText("Queue");
+              qTab.setAllCaps(false);
+              qTab.setTextColor("Queue".equals(sideMode) ? Color.WHITE : Color.parseColor("#8C8C96"));
+              qTab.setBackgroundColor(Color.TRANSPARENT);
+              qTab.setOnClickListener(v -> {
+                sideMode = "Queue";
+                renderCurrentScreen();
+              });
+
+              Button lTab = new Button(this);
+              lTab.setText("Lyrics");
+              lTab.setAllCaps(false);
+              lTab.setTextColor("Lyrics".equals(sideMode) ? Color.WHITE : Color.parseColor("#8C8C96"));
+              lTab.setBackgroundColor(Color.TRANSPARENT);
+              lTab.setOnClickListener(v -> {
+                sideMode = "Lyrics";
+                renderCurrentScreen();
+              });
+
+              topBar.addView(qTab);
+              topBar.addView(lTab);
+              root.addView(topBar);
+
+              if ("Lyrics".equals(sideMode)) {
+                Track t = currentTrack();
+                String head = t != null ? t.title + " — " + t.artist : "No Track Playing";
+                TextView header = new TextView(this);
+                header.setText(head);
+                header.setTextColor(Color.WHITE);
+                header.setTextSize(18f);
+                header.setPadding(0, 0, 0, dp(14));
+                root.addView(header);
+
+                String[] lines = {
+                    "Midnight moving through the city lights",
+                    "Every shadow keeps a quiet beat",
+                    "No noise left in the late night air",
+                    "Only basslines rolling down the street"
+                };
+                for (int i = 0; i < lines.length; i++) {
+                  TextView lv = new TextView(this);
+                  lv.setText(lines[i]);
+                  lv.setTextColor(i == 1 ? Color.WHITE : Color.parseColor("#7A7A84"));
+                  lv.setTextSize(i == 1 ? 18f : 15f);
+                  lv.setPadding(0, dp(6), 0, dp(6));
+                  root.addView(lv);
+                }
+              } else {
+                for (int i = 0; i < queueTracks.size(); i++) {
+                  final int idx = i;
+                  Track t = queueTracks.get(i);
+                  root.addView(makeTrackRow(t, () -> playQueueIndex(idx)));
+                }
+              }
+
+              sv.addView(root);
+              return sv;
+            }
+
+            private View makeTrackRow(Track t, Runnable onClick) {
+              LinearLayout row = new LinearLayout(this);
+              row.setOrientation(LinearLayout.HORIZONTAL);
+              row.setGravity(Gravity.CENTER_VERTICAL);
+              row.setPadding(dp(4), dp(8), dp(4), dp(8));
+              row.setOnClickListener(v -> onClick.run());
+
+              ImageView iv = new ImageView(this);
+              iv.setImageBitmap(t.cover);
+              iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+              iv.setLayoutParams(new LinearLayout.LayoutParams(dp(42), dp(42)));
+
+              LinearLayout col = new LinearLayout(this);
+              col.setOrientation(LinearLayout.VERTICAL);
+              LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                  0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+              lp.setMargins(dp(12), 0, dp(8), 0);
+              col.setLayoutParams(lp);
+
+              TextView title = new TextView(this);
+              title.setText(t.title);
+              title.setTextColor(Color.WHITE);
+              title.setTextSize(13f);
+              title.setSingleLine(true);
+
+              TextView sub = new TextView(this);
+              sub.setText(t.artist);
+              sub.setTextColor(Color.parseColor("#9A9AA4"));
+              sub.setTextSize(11f);
+              sub.setSingleLine(true);
+
+              col.addView(title);
+              col.addView(sub);
+
+              TextView dur = new TextView(this);
+              dur.setText(formatMs(t.durationMs));
+              dur.setTextColor(Color.parseColor("#9A9AA4"));
+              dur.setTextSize(11f);
+
+              row.addView(iv);
+              row.addView(col);
+              row.addView(dur);
+              return row;
             }
 
             private void openAudioPicker() {
@@ -350,157 +1011,261 @@ jobs:
               intent.addCategory(Intent.CATEGORY_OPENABLE);
               intent.setType("audio/*");
               intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-              startActivityForResult(intent, PICK_AUDIO_FILES);
+              startActivityForResult(intent, PICK_AUDIO);
             }
 
             @Override
             protected void onActivityResult(int requestCode, int resultCode, Intent data) {
               super.onActivityResult(requestCode, resultCode, data);
-              if (requestCode == PICK_AUDIO_FILES && resultCode == RESULT_OK && data != null) {
-                boolean addedAny = false;
+              if (requestCode == PICK_AUDIO && resultCode == RESULT_OK && data != null) {
+                List<Track> added = new ArrayList<>();
                 if (data.getClipData() != null) {
-                  int count = data.getClipData().getItemCount();
-                  for (int i = 0; i < count; i++) {
-                    Uri uri = data.getClipData().getItemAt(i).getUri();
-                    if (uri != null) {
-                      addUriToQueue(uri);
-                      addedAny = true;
-                    }
+                  int n = data.getClipData().getItemCount();
+                  for (int i = 0; i < n; i++) {
+                    Track t = inspectAudioUri(data.getClipData().getItemAt(i).getUri());
+                    if (t != null) added.add(t);
                   }
                 } else if (data.getData() != null) {
-                  addUriToQueue(data.getData());
-                  addedAny = true;
+                  Track t = inspectAudioUri(data.getData());
+                  if (t != null) added.add(t);
                 }
-                queueAdapter.notifyDataSetChanged();
-                if (addedAny && currentIndex == -1) {
-                  playTrackAt(0);
+                if (!added.isEmpty()) {
+                  allTracks.addAll(0, added);
+                  queueTracks.addAll(0, added);
+                  if (!playlists.isEmpty()) {
+                    playlists.get(0).tracks.addAll(0, added);
+                  }
+                  playQueueIndex(0);
+                  renderCurrentScreen();
                 }
               }
             }
 
-            private void addUriToQueue(Uri uri) {
+            private Track inspectAudioUri(Uri uri) {
+              if (uri == null) return null;
               try {
                 getContentResolver().takePersistableUriPermission(
                     uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
               } catch (Exception ignored) {
               }
-              queueUris.add(uri);
-              String raw = uri.getLastPathSegment();
-              String clean = (raw != null && !raw.isEmpty()) ? raw.replaceFirst("^.*[:/]", "") : uri.toString();
-              queueTitles.add(clean);
+              String title = uri.getLastPathSegment();
+              if (title == null) title = "Local Audio";
+              title = title.replaceFirst("^.*[:/]", "");
+              String artist = "Local Library";
+              String album = "Local Audio";
+              int dur = 0;
+              Bitmap art = null;
+
+              MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+              try {
+                mmr.setDataSource(this, uri);
+                String mTitle = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
+                String mArtist = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
+                String mAlbum = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM);
+                String mDur = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                if (mTitle != null && !mTitle.trim().isEmpty()) title = mTitle.trim();
+                if (mArtist != null && !mArtist.trim().isEmpty()) artist = mArtist.trim();
+                if (mAlbum != null && !mAlbum.trim().isEmpty()) album = mAlbum.trim();
+                if (mDur != null) dur = Integer.parseInt(mDur);
+                byte[] bytes = mmr.getEmbeddedPicture();
+                if (bytes != null && bytes.length > 0) {
+                  art = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                }
+              } catch (Exception ignored) {
+              } finally {
+                try { mmr.release(); } catch (Exception ignored) {}
+              }
+              if (art == null) {
+                art = makeCover(Color.parseColor("#191C24"), Color.parseColor("#FFFFFF"), title);
+              }
+              return new Track(uri, title, artist, album, dur, art);
             }
 
-            private void playTrackAt(int index) {
-              if (index < 0 || index >= queueUris.size()) return;
-              currentIndex = index;
-              queueAdapter.notifyDataSetChanged();
-
-              Uri uri = queueUris.get(index);
-              String title = queueTitles.get(index);
-              nowPlayingTitle.setText(title);
-              nowPlayingSub.setText("Track " + (index + 1) + " von " + queueUris.size());
-
+            private void playQueueIndex(int idx) {
+              if (idx < 0 || idx >= queueTracks.size()) return;
+              queueIndex = idx;
+              Track t = queueTracks.get(idx);
               releasePlayer();
-              try {
-                mediaPlayer = new MediaPlayer();
-                mediaPlayer.setDataSource(this, uri);
-                mediaPlayer.setOnCompletionListener(mp -> playNext());
-                mediaPlayer.prepare();
-                mediaPlayer.start();
-                playPauseBtn.setText("Pause");
-                seekBar.setMax(Math.max(mediaPlayer.getDuration(), 0));
-                timeTotal.setText(formatMs(mediaPlayer.getDuration()));
-              } catch (Exception e) {
-                nowPlayingSub.setText("Fehler: " + e.getMessage());
-                playPauseBtn.setText("Play");
+
+              if (t.uri != null) {
+                try {
+                  mediaPlayer = new MediaPlayer();
+                  mediaPlayer.setDataSource(this, t.uri);
+                  mediaPlayer.setOnCompletionListener(mp -> nextTrack());
+                  mediaPlayer.prepare();
+                  mediaPlayer.start();
+                } catch (Exception ignored) {
+                }
               }
+              syncBottomBar();
             }
 
             private void togglePlayPause() {
-              if (mediaPlayer == null) {
-                if (!queueUris.isEmpty()) {
-                  playTrackAt(Math.max(currentIndex, 0));
+              if (mediaPlayer != null) {
+                if (mediaPlayer.isPlaying()) {
+                  mediaPlayer.pause();
+                } else {
+                  mediaPlayer.start();
                 }
-                return;
+              } else if (!queueTracks.isEmpty()) {
+                playQueueIndex(Math.max(queueIndex, 0));
               }
-              if (mediaPlayer.isPlaying()) {
-                mediaPlayer.pause();
-                playPauseBtn.setText("Play");
+              syncBottomBar();
+            }
+
+            private void nextTrack() {
+              if (queueTracks.isEmpty()) return;
+              playQueueIndex((queueIndex + 1) % queueTracks.size());
+            }
+
+            private void prevTrack() {
+              if (queueTracks.isEmpty()) return;
+              playQueueIndex((queueIndex - 1 + queueTracks.size()) % queueTracks.size());
+            }
+
+            private void toggleLikeCurrent() {
+              Track t = currentTrack();
+              if (t == null) return;
+              if (likedTracks.contains(t)) {
+                likedTracks.remove(t);
               } else {
-                mediaPlayer.start();
-                playPauseBtn.setText("Pause");
+                likedTracks.add(0, t);
               }
+              syncBottomBar();
             }
 
-            private void playNext() {
-              if (queueUris.isEmpty()) return;
-              int next = (currentIndex + 1) % queueUris.size();
-              playTrackAt(next);
+            private Track currentTrack() {
+              if (queueIndex >= 0 && queueIndex < queueTracks.size()) {
+                return queueTracks.get(queueIndex);
+              }
+              return null;
             }
 
-            private void playPrevious() {
-              if (queueUris.isEmpty()) return;
-              int prev = (currentIndex - 1 + queueUris.size()) % queueUris.size();
-              playTrackAt(prev);
+            private void syncBottomBar() {
+              Track t = currentTrack();
+              if (t != null) {
+                barCover.setImageBitmap(t.cover);
+                barTitle.setText(t.title);
+                barArtist.setText(t.artist);
+                boolean liked = likedTracks.contains(t);
+                barLike.setText(liked ? "♥" : "♡");
+                barLike.setTextColor(liked ? Color.WHITE : Color.parseColor("#B3B3B3"));
+              } else {
+                barTitle.setText("No Track");
+                barArtist.setText("Tap + to load audio");
+              }
+              boolean playing = mediaPlayer != null && mediaPlayer.isPlaying();
+              barPlay.setText(playing ? "❚❚" : "▶");
+              updateProgressBar();
+            }
+
+            private void updateProgressBar() {
+              int totalW = progressTrack.getWidth();
+              if (totalW <= 0) return;
+              float ratio = 0f;
+              if (mediaPlayer != null && mediaPlayer.getDuration() > 0) {
+                ratio = (float) mediaPlayer.getCurrentPosition() / (float) mediaPlayer.getDuration();
+              }
+              ViewGroup.LayoutParams lp = progressFill.getLayoutParams();
+              lp.width = (int) (totalW * Math.max(0f, Math.min(1f, ratio)));
+              progressFill.setLayoutParams(lp);
+            }
+
+            private boolean matchesSearch(String text) {
+              if (searchQuery.isEmpty()) return true;
+              return text != null && text.toLowerCase(Locale.ROOT).contains(searchQuery);
+            }
+
+            private TextView railIcon(String glyph, String colorHex, float sp) {
+              TextView tv = new TextView(this);
+              tv.setText(glyph);
+              tv.setTextColor(Color.parseColor(colorHex));
+              tv.setTextSize(sp);
+              tv.setGravity(Gravity.CENTER);
+              tv.setPadding(0, dp(10), 0, dp(10));
+              return tv;
+            }
+
+            private Bitmap makeCover(int bg, int accent, String label) {
+              Bitmap bm = Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888);
+              Canvas c = new Canvas(bm);
+              c.drawColor(bg);
+              Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+              p.setColor(accent);
+              c.drawRect(new Rect(0, 180, 240, 240), p);
+              p.setColor(Color.WHITE);
+              p.setTextSize(32f);
+              String tag = (label != null && !label.isEmpty()) ? label.substring(0, Math.min(2, label.length())) : "LA";
+              c.drawText(tag.toUpperCase(Locale.ROOT), 24, 62, p);
+              return bm;
+            }
+
+            private Bitmap makeCollage(List<Track> list) {
+              Bitmap out = Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888);
+              Canvas c = new Canvas(out);
+              c.drawColor(Color.parseColor("#16161B"));
+              int[] xs = {0, 120, 0, 120};
+              int[] ys = {0, 0, 120, 120};
+              for (int i = 0; i < 4; i++) {
+                Bitmap src = (list != null && i < list.size() && list.get(i).cover != null)
+                    ? list.get(i).cover
+                    : makeCover(Color.parseColor("#1E1E26"), Color.parseColor("#3B3B48"), "");
+                Bitmap scaled = Bitmap.createScaledBitmap(src, 120, 120, true);
+                c.drawBitmap(scaled, xs[i], ys[i], null);
+              }
+              return out;
             }
 
             private String formatMs(int ms) {
-              if (ms < 0) ms = 0;
-              int totalSec = ms / 1000;
-              int min = totalSec / 60;
-              int sec = totalSec % 60;
-              return min + ":" + (sec < 10 ? "0" + sec : sec);
+              if (ms <= 0) return "0:00";
+              int secTotal = ms / 1000;
+              return (secTotal / 60) + ":" + String.format(Locale.ROOT, "%02d", secTotal % 60);
             }
 
             private void releasePlayer() {
               if (mediaPlayer != null) {
                 try {
                   if (mediaPlayer.isPlaying()) mediaPlayer.stop();
-                } catch (Exception ignored) {
-                }
+                } catch (Exception ignored) {}
                 mediaPlayer.release();
                 mediaPlayer = null;
               }
             }
 
+            private int dp(int v) {
+              return Math.round(v * getResources().getDisplayMetrics().density);
+            }
+
             @Override
             protected void onDestroy() {
               super.onDestroy();
-              handler.removeCallbacks(ticker);
+              handler.removeCallbacks(progressLoop);
               releasePlayer();
             }
           }
           """)
 
-              values_dir = "android/app/src/main/res/values"
-              os.makedirs(values_dir, exist_ok=True)
-
-              strings_xml = os.path.join(values_dir, "strings.xml")
-              if not os.path.exists(strings_xml):
-                  with open(strings_xml, "w") as f:
-                      f.write("""<?xml version="1.0" encoding="utf-8"?>
+          values_dir = os.path.join(main_dir, "res/values")
+          os.makedirs(values_dir, exist_ok=True)
+          with open(os.path.join(values_dir, "strings.xml"), "w") as f:
+              f.write("""<?xml version="1.0" encoding="utf-8"?>
           <resources>
             <string name="app_name">Liner Audio</string>
             <string name="title_activity_main">Liner Audio</string>
           </resources>
           """)
-
-              styles_xml = os.path.join(values_dir, "styles.xml")
-              if not os.path.exists(styles_xml):
-                  with open(styles_xml, "w") as f:
-                      f.write("""<?xml version="1.0" encoding="utf-8"?>
+          with open(os.path.join(values_dir, "styles.xml"), "w") as f:
+              f.write("""<?xml version="1.0" encoding="utf-8"?>
           <resources>
             <style name="AppTheme" parent="Theme.AppCompat.Light.NoActionBar" />
             <style name="AppTheme.NoActionBarLaunch" parent="Theme.AppCompat.Light.NoActionBar" />
           </resources>
           """)
 
-              xml_dir = "android/app/src/main/res/xml"
-              os.makedirs(xml_dir, exist_ok=True)
-              file_paths = os.path.join(xml_dir, "file_paths.xml")
-              if not os.path.exists(file_paths):
-                  with open(file_paths, "w") as f:
-                      f.write("""<?xml version="1.0" encoding="utf-8"?>
+          xml_dir = os.path.join(main_dir, "res/xml")
+          os.makedirs(xml_dir, exist_ok=True)
+          with open(os.path.join(xml_dir, "file_paths.xml"), "w") as f:
+              f.write("""<?xml version="1.0" encoding="utf-8"?>
           <paths xmlns:android="http://schemas.android.com/apk/res/android">
             <external-path name="external_files" path="." />
             <cache-path name="cache" path="." />
@@ -508,19 +1273,17 @@ jobs:
           </paths>
           """)
 
-              mipmap_dir = "android/app/src/main/res/mipmap-anydpi-v26"
-              os.makedirs(mipmap_dir, exist_ok=True)
-              icon_xml = """<?xml version="1.0" encoding="utf-8"?>
+          mipmap_dir = os.path.join(main_dir, "res/mipmap-anydpi-v26")
+          os.makedirs(mipmap_dir, exist_ok=True)
+          icon_xml = """<?xml version="1.0" encoding="utf-8"?>
           <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
             <background android:drawable="@android:color/black" />
             <foreground android:drawable="@android:drawable/ic_media_play" />
           </adaptive-icon>
           """
-              for name in ("ic_launcher.xml", "ic_launcher_round.xml"):
-                  p = os.path.join(mipmap_dir, name)
-                  if not os.path.exists(p):
-                      with open(p, "w") as f:
-                          f.write(icon_xml)
+          for name in ("ic_launcher.xml", "ic_launcher_round.xml"):
+              with open(os.path.join(mipmap_dir, name), "w") as f:
+                  f.write(icon_xml)
           PY
 
       - name: Accept Android SDK licenses
