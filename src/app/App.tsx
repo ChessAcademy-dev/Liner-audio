@@ -9,6 +9,7 @@ import {
   PlaylistsView,
   TransferView
 } from "../components/CollectionViews";
+import { AudioStudioView } from "../components/AudioStudioView";
 import {
   loadTracksFromFileList,
   revokeTrackObjectUrls
@@ -37,38 +38,67 @@ import {
   playNextInQueue,
   removeFromQueue
 } from "../player/queueManager";
+import { createDefaultEqualizerState } from "../equalizer/equalizerPresets";
+import { createDefaultSlowedReverbState } from "../effects/slowedReverbEngine";
+import {
+  createDefaultAudioLabState,
+  resolveEffectiveAudioConfig
+} from "../audio/audioLabEngine";
 import { nativeBridge } from "../services/nativeBridge";
 import type {
   AppRoute,
+  AudioLabState,
+  EqualizerState,
   ImportReport,
   PlaybackState,
+  PerTrackTuning,
   PlaylistItem,
+  SlowedReverbState,
   SortKey,
   TrackItem,
   TransferFormat
 } from "../types/player";
 
-const STORAGE_KEY = "liner_audio_phase4_state_v1";
+const STORAGE_KEY = "liner_audio_phase5_state_v1";
 
-interface PersistedLibraryState {
+interface PersistedAppState {
   favoriteIds: string[];
   playlists: PlaylistItem[];
+  equalizer: EqualizerState;
+  slowedReverb: SlowedReverbState;
+  audioLab: AudioLabState;
+  perTrackTunings: Record<string, PerTrackTuning>;
 }
 
-function loadPersistedState(): PersistedLibraryState {
+function loadPersistedState(): PersistedAppState {
+  const fallback: PersistedAppState = {
+    favoriteIds: [],
+    playlists: [],
+    equalizer: createDefaultEqualizerState(),
+    slowedReverb: createDefaultSlowedReverbState(),
+    audioLab: createDefaultAudioLabState(),
+    perTrackTunings: {}
+  };
   if (typeof localStorage === "undefined") {
-    return { favoriteIds: [], playlists: [] };
+    return fallback;
   }
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { favoriteIds: [], playlists: [] };
-    const parsed = JSON.parse(raw) as Partial<PersistedLibraryState>;
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<PersistedAppState>;
     return {
       favoriteIds: Array.isArray(parsed.favoriteIds) ? parsed.favoriteIds : [],
-      playlists: Array.isArray(parsed.playlists) ? parsed.playlists : []
+      playlists: Array.isArray(parsed.playlists) ? parsed.playlists : [],
+      equalizer: parsed.equalizer ?? fallback.equalizer,
+      slowedReverb: parsed.slowedReverb ?? fallback.slowedReverb,
+      audioLab: parsed.audioLab ?? fallback.audioLab,
+      perTrackTunings:
+        parsed.perTrackTunings && typeof parsed.perTrackTunings === "object"
+          ? parsed.perTrackTunings
+          : {}
     };
   } catch {
-    return { favoriteIds: [], playlists: [] };
+    return fallback;
   }
 }
 
@@ -87,6 +117,19 @@ export function App() {
   const [activePlaylistTargetId, setActivePlaylistTargetId] = useState<string>(
     initialPersisted.playlists[0]?.id ?? ""
   );
+  const [equalizer, setEqualizer] = useState<EqualizerState>(
+    initialPersisted.equalizer
+  );
+  const [slowedReverb, setSlowedReverb] = useState<SlowedReverbState>(
+    initialPersisted.slowedReverb
+  );
+  const [audioLab, setAudioLab] = useState<AudioLabState>(
+    initialPersisted.audioLab
+  );
+  const [perTrackTunings, setPerTrackTunings] = useState<
+    Record<string, PerTrackTuning>
+  >(initialPersisted.perTrackTunings);
+
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [sortKey, setSortKey] = useState<SortKey>("title");
   const [isLoadingLibrary, setIsLoadingLibrary] = useState<boolean>(false);
@@ -106,15 +149,47 @@ export function App() {
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
+  const effectiveAudio = useMemo(
+    () =>
+      resolveEffectiveAudioConfig(
+        equalizer,
+        slowedReverb,
+        audioLab,
+        playback.currentTrack?.id ?? null,
+        perTrackTunings
+      ),
+    [
+      equalizer,
+      slowedReverb,
+      audioLab,
+      playback.currentTrack?.id,
+      perTrackTunings
+    ]
+  );
+
   useEffect(() => {
     if (typeof localStorage === "undefined") return;
     try {
-      const payload: PersistedLibraryState = { favoriteIds, playlists };
+      const payload: PersistedAppState = {
+        favoriteIds,
+        playlists,
+        equalizer,
+        slowedReverb,
+        audioLab,
+        perTrackTunings
+      };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Speicherlimit ignorieren
     }
-  }, [favoriteIds, playlists]);
+  }, [
+    favoriteIds,
+    playlists,
+    equalizer,
+    slowedReverb,
+    audioLab,
+    perTrackTunings
+  ]);
 
   useEffect(() => {
     if (!activePlaylistTargetId && playlists.length > 0) {
@@ -173,6 +248,13 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.playbackRate = effectiveAudio.effectivePlaybackRate;
+    audio.volume = Math.max(0, Math.min(1, effectiveAudio.effectiveGain));
+  }, [effectiveAudio.effectivePlaybackRate, effectiveAudio.effectiveGain]);
+
+  useEffect(() => {
     let active = true;
     nativeBridge.ping().then((res) => {
       if (!active) return;
@@ -196,11 +278,24 @@ export function App() {
   ) => {
     if (targetIndex < 0 || targetIndex >= targetQueue.length) return;
     const target = targetQueue[targetIndex];
+    const resolved = resolveEffectiveAudioConfig(
+      equalizer,
+      slowedReverb,
+      audioLab,
+      target.id,
+      perTrackTunings
+    );
+
     await nativeBridge.loadTrack(target.uri);
     await nativeBridge.play();
 
     if (audioRef.current) {
       audioRef.current.src = target.uri;
+      audioRef.current.playbackRate = resolved.effectivePlaybackRate;
+      audioRef.current.volume = Math.max(
+        0,
+        Math.min(1, resolved.effectiveGain)
+      );
       try {
         await audioRef.current.play();
       } catch {
@@ -354,6 +449,21 @@ export function App() {
     setLastReport(result.report);
   };
 
+  const handleSaveTrackTuning = (trackId: string, tuning: PerTrackTuning) => {
+    setPerTrackTunings((prev) => ({
+      ...prev,
+      [trackId]: tuning
+    }));
+  };
+
+  const handleResetTrackTuning = (trackId: string) => {
+    setPerTrackTunings((prev) => {
+      const copy = { ...prev };
+      delete copy[trackId];
+      return copy;
+    });
+  };
+
   const searchedTracks = useMemo(
     () => filterTracksByQuery(tracks, searchQuery),
     [tracks, searchQuery]
@@ -368,7 +478,14 @@ export function App() {
         <span className="status-pill">{bridgeStatus}</span>
       </header>
 
-      <div className="sub-tabs" role="navigation" aria-label="Bibliotheksbereiche">
+      <div className="sub-tabs" role="navigation" aria-label="Bibliotheks- und Audiobereiche">
+        <button
+          type="button"
+          className={`sub-tab-btn ${route === "audio" ? "is-active" : ""}`}
+          onClick={() => setRoute("audio")}
+        >
+          Audio Studio
+        </button>
         <button
           type="button"
           className={`sub-tab-btn ${route === "favorites" ? "is-active" : ""}`}
@@ -409,12 +526,19 @@ export function App() {
       <main className="app-main">
         {route === "home" && (
           <section className="panel">
-            <h2>Phase 4 – Bibliothek & Listen</h2>
+            <h2>Phase 5 – Audio & Studio</h2>
             <p className="muted">
-              Favoriten, Playlists, Künstler, Alben, Suche sowie Import und
-              Export (JSON, CSV, M3U, M3U8, TXT) sind integriert.
+              Equalizer, Slowed + Reverb, Audio Lab und Per-Track Tuning sind
+              aktiv.
             </p>
             <div className="home-actions">
+              <button
+                type="button"
+                className="action-btn"
+                onClick={() => setRoute("audio")}
+              >
+                Audio Studio öffnen
+              </button>
               <button
                 type="button"
                 className="action-btn"
@@ -422,22 +546,23 @@ export function App() {
               >
                 Zur Bibliothek ({tracks.length})
               </button>
-              <button
-                type="button"
-                className="action-btn"
-                onClick={() => setRoute("playlists")}
-              >
-                Playlists ({playlists.length})
-              </button>
-              <button
-                type="button"
-                className="action-btn"
-                onClick={() => setRoute("transfer")}
-              >
-                Import / Export
-              </button>
             </div>
           </section>
+        )}
+
+        {route === "audio" && (
+          <AudioStudioView
+            currentTrack={playback.currentTrack}
+            equalizer={equalizer}
+            slowedReverb={slowedReverb}
+            audioLab={audioLab}
+            perTrackTunings={perTrackTunings}
+            onChangeEqualizer={setEqualizer}
+            onChangeSlowedReverb={setSlowedReverb}
+            onChangeAudioLab={setAudioLab}
+            onSaveTrackTuning={handleSaveTrackTuning}
+            onResetTrackTuning={handleResetTrackTuning}
+          />
         )}
 
         {(route === "library" || route === "search") && (
@@ -575,8 +700,8 @@ export function App() {
             <h2>Einstellungen</h2>
             <p className="muted">
               Offline-first, lokale Dateien ohne Cloud oder Tracking. Geladene
-              Titel: {tracks.length} · Favoriten: {favoriteIds.length} ·
-              Playlists: {playlists.length}.
+              Titel: {tracks.length} · Per-Track Tunings:{" "}
+              {Object.keys(perTrackTunings).length}.
             </p>
           </section>
         )}
